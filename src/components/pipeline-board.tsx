@@ -1,0 +1,133 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Chip, ChipLabel } from "@heroui/react";
+import type { Stage } from "@/db/schema";
+import { updateLeadStatusAction } from "@/app/actions";
+
+export interface PipelineLead {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  score: number;
+  source: string;
+  status: string;
+  companyName: string;
+  nicheName: string;
+}
+
+interface PipelineBoardProps {
+  stages: Stage[];
+  leads: PipelineLead[];
+}
+
+export function PipelineBoard({ stages, leads: initialLeads }: PipelineBoardProps) {
+  const router = useRouter();
+  const [leads, setLeads] = useState(initialLeads);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [overStage, setOverStage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [savingId, setSavingId] = useState<string | null>(null);
+
+  async function dropOn(stageKey: string) {
+    if (!dragId) return;
+    const lead = leads.find((l) => l.id === dragId);
+    setDragId(null);
+    setOverStage(null);
+    if (!lead || lead.status === stageKey) return;
+
+    const previous = lead.status;
+    setLeads((prev) => prev.map((l) => (l.id === lead.id ? { ...l, status: stageKey } : l)));
+    setSavingId(lead.id);
+    setError(null);
+    const result = await updateLeadStatusAction(lead.id, stageKey);
+    setSavingId(null);
+    if (!result.ok) {
+      setLeads((prev) => prev.map((l) => (l.id === lead.id ? { ...l, status: previous } : l)));
+      setError(result.error ?? "Não foi possível mover o card.");
+      return;
+    }
+    router.refresh();
+  }
+
+  return (
+    <div>
+      {error && (
+        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+      )}
+      <div className="scroll-thin flex gap-4 overflow-x-auto pb-4">
+        {stages.map((stage) => {
+          const columnLeads = leads.filter((l) => l.status === stage.key);
+          return (
+            <section
+              key={stage.key}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setOverStage(stage.key);
+              }}
+              onDragLeave={() => setOverStage(null)}
+              onDrop={(e) => {
+                e.preventDefault();
+                void dropOn(stage.key);
+              }}
+              className={`w-72 shrink-0 rounded-2xl border bg-zinc-50 p-3 transition ${
+                overStage === stage.key ? "border-blue-400 ring-2 ring-blue-500/30" : "border-zinc-200"
+              }`}
+              aria-label={stage.label}
+            >
+              <header className="mb-3 flex items-center justify-between px-1">
+                <h3 className="flex items-center gap-2 text-sm font-bold text-zinc-800">
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: stage.color ?? "#71717a" }} />
+                  {stage.label}
+                </h3>
+                <Chip color="default" variant="soft" size="sm">
+                  <ChipLabel>{columnLeads.length}</ChipLabel>
+                </Chip>
+              </header>
+
+              <div className="space-y-2">
+                {columnLeads.map((lead) => (
+                  <article
+                    key={lead.id}
+                    draggable
+                    onDragStart={(e) => {
+                      setDragId(lead.id);
+                      e.dataTransfer.effectAllowed = "move";
+                      e.dataTransfer.setData("text/plain", lead.id);
+                    }}
+                    onDragEnd={() => {
+                      setDragId(null);
+                      setOverStage(null);
+                    }}
+                    className={`cursor-grab rounded-xl border border-zinc-200 bg-white p-3 shadow-sm transition hover:shadow active:cursor-grabbing ${
+                      dragId === lead.id ? "opacity-50" : ""
+                    } ${savingId === lead.id ? "animate-pulse" : ""}`}
+                  >
+                    <Link href={`/leads/${lead.id}`} className="text-sm font-semibold text-zinc-900 hover:text-blue-700 hover:underline">
+                      {lead.name}
+                    </Link>
+                    <p className="mt-1 truncate text-xs text-zinc-500">{lead.email ?? lead.phone ?? "—"}</p>
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500">
+                      <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 font-medium">{lead.nicheName}</span>
+                      <span className="rounded-md bg-zinc-100 px-1.5 py-0.5">{lead.companyName}</span>
+                      <span className="rounded-md bg-zinc-100 px-1.5 py-0.5">score {lead.score}</span>
+                    </div>
+                  </article>
+                ))}
+                {columnLeads.length === 0 && (
+                  <p className="rounded-xl border border-dashed border-zinc-300 px-3 py-6 text-center text-xs text-zinc-400">
+                    Arraste cards para cá
+                  </p>
+                )}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+      <p className="text-xs text-zinc-500">Arraste um card entre colunas para mudar a etapa (salvo automaticamente).</p>
+    </div>
+  );
+}

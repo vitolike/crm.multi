@@ -1,0 +1,16 @@
+# Segredos
+.env
+.env.local
+.env*.local
+
+# Build / deps
+node_modules/
+.next/
+out/
+dist/
+
+# Misc
+*.log
+.DS_Store
+*.tsbuildinfo
+.vercel

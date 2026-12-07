@@ -1,0 +1,205 @@
+import Link from "next/link";
+import { Plus } from "lucide-react";
+import { DbErrorPanel } from "@/components/db-error";
+import { StatusChip } from "@/components/status-chip";
+import { formatDate, initials, maskCpf } from "@/lib/format";
+import { getScope } from "@/lib/scope";
+import { listCompanies, listLeads, listNiches } from "@/lib/services";
+
+export const dynamic = "force-dynamic";
+
+type SearchParams = Record<string, string | string[] | undefined>;
+const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+
+export default async function LeadsPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  const params = await searchParams;
+  const scope = await getScope();
+
+  const companyId = first(params.company_id) || scope.companyId || undefined;
+  const nicheId = first(params.niche_id) || scope.nicheId || undefined;
+  const status = first(params.status) || undefined;
+  const source = first(params.source) || undefined;
+  const q = first(params.q) || undefined;
+  const page = Math.max(1, Number(first(params.page) ?? "1") || 1);
+  const limit = 25;
+
+  let data, niches, companies;
+  try {
+    [data, niches, companies] = await Promise.all([
+      listLeads({ company_id: companyId, niche_id: nicheId, status, source, q, page, limit }),
+      listNiches(),
+      listCompanies(),
+    ]);
+  } catch (err) {
+    console.error("[leads]", err);
+    return <DbErrorPanel />;
+  }
+
+  const nicheById = new Map(niches.map((n) => [n.id, n]));
+  const companyName = new Map(companies.map(({ company }) => [company.id, company.name]));
+  const companyNiches = new Map(companies.map(({ company, nicheIds }) => [company.id, nicheIds]));
+
+  // Etapas para o filtro: nicho selecionado ou uniao de todos
+  const stageOptions = (() => {
+    const map = new Map<string, string>();
+    const sourceNiches = nicheId ? niches.filter((n) => n.id === nicheId) : niches;
+    for (const n of sourceNiches) for (const s of n.stages ?? []) if (!map.has(s.key)) map.set(s.key, s.label);
+    return [...map.entries()];
+  })();
+
+  const pageHref = (p: number) => {
+    const sp = new URLSearchParams();
+    if (q) sp.set("q", q);
+    if (companyId) sp.set("company_id", companyId);
+    if (nicheId) sp.set("niche_id", nicheId);
+    if (status) sp.set("status", status);
+    if (source) sp.set("source", source);
+    sp.set("page", String(p));
+    return `/leads?${sp.toString()}`;
+  };
+
+  const nichesForCompany = companyId
+    ? niches.filter((n) => companyNiches.get(companyId)?.includes(n.id))
+    : niches;
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Leads</h1>
+          <p className="mt-1 text-sm text-zinc-500">
+            {data.total} registro(s) · página {data.page} de {data.pages}
+          </p>
+        </div>
+        <Link href="/leads/novo" className="btn-primary-native">
+          <Plus className="h-4 w-4" aria-hidden /> Novo lead
+        </Link>
+      </div>
+
+      <form method="get" action="/leads" className="card-panel grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-6">
+        <div className="lg:col-span-2">
+          <label className="field-label" htmlFor="f-q">Busca</label>
+          <input id="f-q" name="q" defaultValue={q ?? ""} placeholder="nome, e-mail, telefone, CPF…" className="field-input" />
+        </div>
+        <div>
+          <label className="field-label" htmlFor="f-company">Empresa</label>
+          <select id="f-company" name="company_id" defaultValue={companyId ?? ""} className="field-input">
+            <option value="">Todas</option>
+            {companies.map(({ company }) => (
+              <option key={company.id} value={company.id}>{company.name}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="field-label" htmlFor="f-niche">Nicho</label>
+          <select id="f-niche" name="niche_id" defaultValue={nicheId ?? ""} className="field-input">
+            <option value="">Todos</option>
+            {(nichesForCompany.length ? nichesForCompany : niches).map((n) => (
+              <option key={n.id} value={n.id}>{n.name}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="field-label" htmlFor="f-status">Etapa</label>
+          <select id="f-status" name="status" defaultValue={status ?? ""} className="field-input">
+            <option value="">Todas</option>
+            {stageOptions.map(([key, label]) => (
+              <option key={key} value={key}>{label}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="field-label" htmlFor="f-source">Origem</label>
+          <input id="f-source" name="source" defaultValue={source ?? ""} placeholder="api, manual…" className="field-input" />
+        </div>
+        <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-6">
+          <button type="submit" className="btn-primary-native">Filtrar</button>
+          <Link href="/leads" className="btn-ghost-native">Limpar</Link>
+        </div>
+      </form>
+
+      <div className="card-panel overflow-hidden">
+        <div className="scroll-thin overflow-x-auto">
+          <table className="w-full min-w-[820px] text-sm">
+            <thead>
+              <tr className="border-b border-zinc-200 bg-zinc-50 text-left text-xs tracking-wide text-zinc-500 uppercase">
+                <th className="px-4 py-3 font-semibold">Lead</th>
+                <th className="px-4 py-3 font-semibold">Contato</th>
+                <th className="px-4 py-3 font-semibold">Empresa / Nicho</th>
+                <th className="px-4 py-3 font-semibold">Etapa</th>
+                <th className="px-4 py-3 font-semibold">Origem</th>
+                <th className="px-4 py-3 font-semibold">Score</th>
+                <th className="px-4 py-3 font-semibold">Atualizado</th>
+                <th className="px-4 py-3" />
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-100">
+              {data.items.map((lead) => (
+                <tr key={lead.id} className="hover:bg-zinc-50">
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-100 text-xs font-bold text-blue-800">
+                        {initials(lead.name)}
+                      </span>
+                      <div className="min-w-0">
+                        <Link href={`/leads/${lead.id}`} className="font-medium text-zinc-900 hover:text-blue-700 hover:underline">
+                          {lead.name}
+                        </Link>
+                        <p className="text-xs text-zinc-500">CPF {maskCpf(lead.cpf)}</p>
+                      </div>
+                    </div>
+                  </td>
+                  <td className="px-4 py-3">
+                    <p className="truncate">{lead.email ?? "—"}</p>
+                    <p className="text-xs text-zinc-500">{lead.phone ?? "—"}</p>
+                  </td>
+                  <td className="px-4 py-3">
+                    <p>{companyName.get(lead.companyId) ?? "—"}</p>
+                    <p className="text-xs text-zinc-500">{nicheById.get(lead.nicheId)?.name ?? "—"}</p>
+                  </td>
+                  <td className="px-4 py-3">
+                    <StatusChip status={lead.status} stages={nicheById.get(lead.nicheId)?.stages} />
+                  </td>
+                  <td className="px-4 py-3 text-zinc-600">{lead.source}</td>
+                  <td className="px-4 py-3 font-medium">{lead.score}</td>
+                  <td className="px-4 py-3 text-zinc-500">{formatDate(lead.lastActivityAt)}</td>
+                  <td className="px-4 py-3 text-right">
+                    <Link href={`/leads/${lead.id}`} className="font-medium text-blue-700 hover:underline">
+                      Detalhes
+                    </Link>
+                  </td>
+                </tr>
+              ))}
+              {data.items.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="px-4 py-12 text-center text-zinc-500">
+                    Nenhum lead encontrado com os filtros.{" "}
+                    <Link href="/leads/novo" className="font-medium text-blue-700 underline">Criar lead</Link>
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between text-sm">
+        <span className="text-zinc-500">
+          Página {data.page} de {data.pages}
+        </span>
+        <div className="flex gap-2">
+          {data.page > 1 ? (
+            <Link href={pageHref(data.page - 1)} className="btn-ghost-native">← Anterior</Link>
+          ) : (
+            <span className="btn-ghost-native opacity-50">← Anterior</span>
+          )}
+          {data.page < data.pages ? (
+            <Link href={pageHref(data.page + 1)} className="btn-ghost-native">Próxima →</Link>
+          ) : (
+            <span className="btn-ghost-native opacity-50">Próxima →</span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

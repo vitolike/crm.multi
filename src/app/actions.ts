@@ -1,0 +1,316 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import type { CustomField } from "@/db/schema";
+import { AppError } from "@/lib/errors";
+import {
+  createCompany,
+  createNiche,
+  deleteCompany,
+  deleteLead,
+  deleteNiche,
+  getLead,
+  getNiche,
+  updateCompany,
+  updateLead,
+  updateNiche,
+  upsertLead,
+} from "@/lib/services";
+import {
+  companyCreateSchema,
+  companyPatchSchema,
+  leadCreateSchema,
+  leadPatchSchema,
+  nicheCreateSchema,
+  nichePatchSchema,
+  type LeadCreateInput,
+} from "@/lib/validators";
+
+export interface FormState {
+  error?: string;
+}
+
+function rethrowRedirect(err: unknown): never {
+  if (
+    err &&
+    typeof err === "object" &&
+    "digest" in err &&
+    String((err as { digest: unknown }).digest).startsWith("NEXT_REDIRECT")
+  ) {
+    throw err;
+  }
+  throw err;
+}
+
+function errorMessage(err: unknown): string {
+  if (err instanceof AppError) return err.message;
+  if (err && typeof err === "object" && "issues" in err) {
+    const issues = (err as { issues: { message: string }[] }).issues;
+    return issues.map((i) => i.message).join(" ");
+  }
+  console.error("[action] erro:", err);
+  return "Erro inesperado. Verifique os dados e tente novamente.";
+}
+
+function str(fd: FormData, key: string): string | undefined {
+  const v = fd.get(key);
+  const s = typeof v === "string" ? v.trim() : null;
+  return s ? s : undefined;
+}
+
+function revalidateLeadPaths(leadId?: string) {
+  revalidatePath("/leads");
+  revalidatePath("/pipeline");
+  revalidatePath("/dashboard");
+  if (leadId) revalidatePath(`/leads/${leadId}`);
+}
+
+/* ------------------------------------------------------------------ leads */
+
+function coerceByType(def: CustomField, raw: string | null): unknown {
+  if (def.type === "boolean") return raw === "true" || raw === "on";
+  if (raw === null || raw === "") return undefined;
+  if (def.type === "number") {
+    const n = Number(raw.replace(",", "."));
+    return Number.isFinite(n) ? n : raw;
+  }
+  return raw;
+}
+
+async function parseLeadForm(fd: FormData): Promise<LeadCreateInput> {
+  const nicheId = str(fd, "niche_id") ?? "";
+  let defs: CustomField[] = [];
+  if (nicheId) {
+    try {
+      defs = (await getNiche(nicheId)).customFields ?? [];
+    } catch {
+      defs = [];
+    }
+  }
+
+  const metadata: Record<string, unknown> = {};
+  for (const def of defs) {
+    const value = coerceByType(def, fd.get(`metadata_${def.key}`) as string | null);
+    if (value !== undefined) metadata[def.key] = value;
+  }
+  // Chaves extras enviadas pelo formulario (metadata_*) sem definicao no nicho
+  for (const [key, value] of fd.entries()) {
+    if (!key.startsWith("metadata_") || typeof value !== "string") continue;
+    const metaKey = key.slice("metadata_".length);
+    if (defs.some((d) => d.key === metaKey)) continue;
+    if (value === "") continue;
+    metadata[metaKey] = value === "true" ? true : value === "false" ? false : value;
+  }
+
+  return leadCreateSchema.parse({
+    company_id: str(fd, "company_id"),
+    niche_id: str(fd, "niche_id"),
+    name: str(fd, "name"),
+    document: str(fd, "document"),
+    cpf: str(fd, "cpf"),
+    email: str(fd, "email"),
+    phone: str(fd, "phone"),
+    status: str(fd, "status"),
+    source: str(fd, "source") ?? "manual",
+    score: str(fd, "score") ? Number(str(fd, "score")) : undefined,
+    assigned_to: str(fd, "assigned_to"),
+    notes: str(fd, "notes"),
+    metadata,
+  });
+}
+
+export async function createLeadAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const input = await parseLeadForm(fd);
+    const { lead } = await upsertLead(input, "ui");
+    revalidateLeadPaths(lead.id);
+    redirect(`/leads/${lead.id}?created=1`);
+  } catch (err) {
+    rethrowRedirect(err);
+  }
+}
+
+export async function updateLeadAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const id = str(fd, "lead_id");
+    if (!id) return { error: "Lead nao identificado." };
+    const input = await leadPatchSchema.parse({
+      ...(await parseLeadForm(fd)),
+    });
+    await updateLead(id, input, "ui");
+    revalidateLeadPaths(id);
+    redirect(`/leads/${id}?updated=1`);
+  } catch (err) {
+    rethrowRedirect(err);
+  }
+}
+
+/** Usada pelo pipeline (kanban drag & drop). */
+export async function updateLeadStatusAction(
+  leadId: string,
+  status: string,
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    await updateLead(leadId, { status }, "ui:pipeline");
+    revalidateLeadPaths(leadId);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: errorMessage(err) };
+  }
+}
+
+/** Form rapido de troca de etapa na pagina do lead. */
+export async function updateLeadStatusFormAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const id = str(fd, "lead_id");
+    const status = str(fd, "status");
+    if (!id || !status) return { error: "Selecione a etapa." };
+    await updateLead(id, { status }, "ui");
+    revalidateLeadPaths(id);
+    redirect(`/leads/${id}?updated=1`);
+  } catch (err) {
+    rethrowRedirect(err);
+  }
+}
+
+export async function deleteLeadAction(fd: FormData): Promise<void> {
+  const id = str(fd, "lead_id");
+  if (!id) redirect("/leads");
+  try {
+    await deleteLead(id);
+  } catch (err) {
+    redirect(`/leads/${id}?error=${encodeURIComponent(errorMessage(err))}`);
+  }
+  revalidateLeadPaths();
+  redirect("/leads");
+}
+
+/* ----------------------------------------------------------------- niches */
+
+function parseStages(raw: string | undefined): { key: string; label: string; color?: string }[] {
+  if (!raw) return [];
+  return raw
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [key, label, color] = line.split("|").map((s) => s.trim());
+      const k = (key || label || "").toLowerCase().replace(/\s+/g, "_");
+      return { key: k, label: label || key, ...(color ? { color } : {}) };
+    })
+    .filter((s) => s.key);
+}
+
+function parseCustomFieldsJson(raw: string | undefined) {
+  if (!raw?.trim()) return [];
+  return JSON.parse(raw) as unknown;
+}
+
+function nicheBodyFromForm(fd: FormData) {
+  return {
+    name: str(fd, "name"),
+    slug: str(fd, "slug"),
+    description: str(fd, "description"),
+    color: str(fd, "color"),
+    stages: parseStages(str(fd, "stages_text")),
+    custom_fields: parseCustomFieldsJson(str(fd, "custom_fields_json")),
+    is_active: fd.get("is_active") === "true",
+  };
+}
+
+export async function createNicheAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const input = nicheCreateSchema.parse(nicheBodyFromForm(fd));
+    await createNiche(input);
+    revalidatePath("/niches");
+    revalidatePath("/", "layout");
+    redirect("/niches?created=1");
+  } catch (err) {
+    rethrowRedirect(err);
+  }
+}
+
+export async function updateNicheAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const id = str(fd, "niche_id");
+    if (!id) return { error: "Nicho nao identificado." };
+    const patch = nichePatchSchema.parse(nicheBodyFromForm(fd));
+    await updateNiche(id, patch as Record<string, unknown>);
+    revalidatePath("/niches");
+    revalidatePath("/", "layout");
+    redirect("/niches?updated=1");
+  } catch (err) {
+    rethrowRedirect(err);
+  }
+}
+
+export async function deleteNicheAction(fd: FormData): Promise<void> {
+  const id = str(fd, "niche_id");
+  if (!id) redirect("/niches");
+  try {
+    await deleteNiche(id);
+  } catch (err) {
+    redirect(`/niches?error=${encodeURIComponent(errorMessage(err))}`);
+  }
+  revalidatePath("/niches");
+  revalidatePath("/", "layout");
+  redirect("/niches");
+}
+
+/* -------------------------------------------------------------- companies */
+
+function companyBodyFromForm(fd: FormData) {
+  return {
+    name: str(fd, "name"),
+    slug: str(fd, "slug"),
+    legal_name: str(fd, "legal_name"),
+    domain: str(fd, "domain"),
+    status: str(fd, "status"),
+    niche_ids: fd.getAll("niche_ids").filter((v): v is string => typeof v === "string"),
+  };
+}
+
+export async function createCompanyAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const input = companyCreateSchema.parse(companyBodyFromForm(fd));
+    await createCompany(input);
+    revalidatePath("/companies");
+    revalidatePath("/", "layout");
+    redirect("/companies?created=1");
+  } catch (err) {
+    rethrowRedirect(err);
+  }
+}
+
+export async function updateCompanyAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  try {
+    const id = str(fd, "company_id");
+    if (!id) return { error: "Empresa nao identificada." };
+    const patch = companyPatchSchema.parse(companyBodyFromForm(fd));
+    await updateCompany(id, patch);
+    revalidatePath("/companies");
+    revalidatePath("/", "layout");
+    redirect("/companies?updated=1");
+  } catch (err) {
+    rethrowRedirect(err);
+  }
+}
+
+export async function deleteCompanyAction(fd: FormData): Promise<void> {
+  const id = str(fd, "company_id");
+  if (!id) redirect("/companies");
+  try {
+    await deleteCompany(id);
+  } catch (err) {
+    redirect(`/companies?error=${encodeURIComponent(errorMessage(err))}`);
+  }
+  revalidatePath("/companies");
+  revalidatePath("/", "layout");
+  redirect("/companies");
+}
+
+/** Mantido para revalidacoes simples a partir de componentes cliente. */
+export async function getLeadAction(id: string) {
+  return getLead(id);
+}

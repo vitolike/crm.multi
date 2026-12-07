@@ -1,0 +1,49 @@
+import type { Metadata } from "next";
+import "./globals.css";
+import { Sidebar } from "@/components/sidebar";
+import { Topbar } from "@/components/topbar";
+import { listCompanies, listNiches } from "@/lib/services";
+import { getScope } from "@/lib/scope";
+
+export const metadata: Metadata = {
+  title: "CRM Multi — multi-nicho & multi-empresa",
+  description: "CRM multi-nicho e multi-empresa com foco inicial em iGaming. Leads, pipeline, nichos, empresas e API de integração.",
+};
+
+export const dynamic = "force-dynamic";
+
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const scope = await getScope();
+
+  let companies: { id: string; name: string }[] = [];
+  let niches: { id: string; name: string }[] = [];
+  let dbOk = true;
+  try {
+    const [companyRows, nicheRows] = await Promise.all([listCompanies(), listNiches()]);
+    companies = companyRows.map(({ company }) => ({ id: company.id, name: company.name }));
+    niches = nicheRows.map((n) => ({ id: n.id, name: n.name }));
+  } catch (err) {
+    dbOk = false;
+    console.error("[layout] falha ao carregar empresas/nichos:", err);
+  }
+
+  return (
+    <html lang="pt-BR">
+      <body>
+        <div className="flex min-h-screen">
+          <Sidebar />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <Topbar companies={companies} niches={niches} companyId={scope.companyId} nicheId={scope.nicheId} />
+            {!dbOk && (
+              <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800 sm:px-6">
+                Banco de dados indisponível — verifique <span className="font-mono">DATABASE_URL</span> e rode{" "}
+                <span className="font-mono font-semibold">npm run db:migrate</span>.
+              </div>
+            )}
+            <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">{children}</main>
+          </div>
+        </div>
+      </body>
+    </html>
+  );
+}
