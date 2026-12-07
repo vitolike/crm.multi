@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { UserPlus } from "lucide-react";
 import { DbErrorPanel } from "@/components/db-error";
 import { LeadForm } from "@/components/lead-form";
@@ -9,6 +10,7 @@ export const dynamic = "force-dynamic";
 
 export default async function NovoLeadPage() {
   const scope = await getScope();
+  if (scope.role === "viewer") redirect("/leads");
   let companies, niches;
   try {
     const [companyRows, nicheRows] = await Promise.all([listCompanies(), listNiches()]);

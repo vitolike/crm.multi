@@ -10,6 +10,7 @@ import {
   Spade,
   SquareKanban,
   Target,
+  UserCog,
   Users,
 } from "lucide-react";
 
@@ -20,9 +21,10 @@ const items = [
   { href: "/niches", label: "Nichos", icon: Target },
   { href: "/companies", label: "Empresas", icon: Building2 },
   { href: "/integrations", label: "Integrações / API", icon: Plug2 },
+  { href: "/settings/users", label: "Usuários", icon: UserCog, adminOnly: true },
 ];
 
-export function Sidebar() {
+export function Sidebar({ isAdmin = false }: { isAdmin?: boolean }) {
   const pathname = usePathname();
   return (
     <aside className="flex w-60 shrink-0 flex-col border-r border-[#1e2c25] bg-[#0b100e] text-zinc-100 max-lg:hidden">
@@ -40,7 +42,9 @@ export function Sidebar() {
         <p className="px-3 pt-2 pb-1 text-[10px] font-bold tracking-widest text-zinc-400 uppercase">
           Objetos
         </p>
-        {items.map(({ href, label, icon: Icon }) => {
+        {items
+          .filter((item) => !item.adminOnly || isAdmin)
+          .map(({ href, label, icon: Icon }) => {
           const active =
             href === "/leads"
               ? pathname.startsWith("/leads")

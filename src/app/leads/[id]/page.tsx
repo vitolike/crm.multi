@@ -7,6 +7,7 @@ import { LeadForm } from "@/components/lead-form";
 import { StatusChip } from "@/components/status-chip";
 import { StatusForm } from "@/components/status-form";
 import { formatDate, formatMetadataValue, initials, maskCpf } from "@/lib/format";
+import { getScope } from "@/lib/scope";
 import { getLeadDetail, listCompanies, listLeadActivities, listNiches } from "@/lib/services";
 
 export const dynamic = "force-dynamic";
@@ -39,6 +40,8 @@ export default async function LeadDetailPage({
   }
 
   const { lead, company, niche } = detail;
+  const { role } = await getScope();
+  const canEdit = role === "admin" || role === "operator";
   const defs = niche?.customFields ?? [];
   const defByKey = new Map(defs.map((d) => [d.key, d]));
   const extraMetaKeys = Object.keys(lead.metadata ?? {}).filter((k) => !defByKey.has(k));
@@ -135,14 +138,17 @@ export default async function LeadDetailPage({
 
       <div className="grid gap-5 lg:grid-cols-5">
         <div className="space-y-5 lg:col-span-3">
+          {canEdit && (
           <section className="card-panel p-5 sm:p-6">
             <h2 className="mb-4 flex items-center gap-2 text-base font-bold">
               <PencilLine className="h-4 w-4 text-amber-300" aria-hidden /> Editar lead
             </h2>
             <LeadForm companies={companies} niches={niches} initial={lead} />
           </section>
+          )}
 
-          <section className="card-panel border-red-100 p-5">
+          {canEdit && (
+          <section className="card-panel !border-red-400/30 p-5">
             <details>
               <summary className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-red-300">
                 <Trash2 className="h-4 w-4" aria-hidden /> Excluir lead
@@ -154,13 +160,16 @@ export default async function LeadDetailPage({
               </form>
             </details>
           </section>
+          )}
         </div>
 
         <div className="space-y-5 lg:col-span-2">
+          {canEdit && (
           <section className="card-panel p-5">
             <h2 className="mb-3 text-sm font-bold">Etapa no funil</h2>
             <StatusForm leadId={lead.id} currentStatus={lead.status} stages={niche?.stages ?? []} />
           </section>
+          )}
 
           <section className="card-panel p-5">
             <h2 className="mb-4 flex items-center gap-2 text-sm font-bold">

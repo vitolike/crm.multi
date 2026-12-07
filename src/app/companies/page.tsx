@@ -2,6 +2,7 @@ import { Building2, Pencil, Trash2 } from "lucide-react";
 import { deleteCompanyAction } from "@/app/actions";
 import { CompanyForm } from "@/components/company-form";
 import { DbErrorPanel } from "@/components/db-error";
+import { getScope } from "@/lib/scope";
 import { listCompanies, listNiches } from "@/lib/services";
 
 export const dynamic = "force-dynamic";
@@ -12,6 +13,8 @@ export default async function CompaniesPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const sp = await searchParams;
+  const { role } = await getScope();
+  const isAdmin = role === "admin";
   const notice = sp.created ? "Empresa criada." : sp.updated ? "Empresa atualizada." : null;
   const errorParam = typeof sp.error === "string" ? sp.error : null;
 
@@ -41,10 +44,12 @@ export default async function CompaniesPage({
       {notice && <div className="rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-4 py-3 text-sm text-emerald-300">{notice}</div>}
       {errorParam && <div className="rounded-xl border border-red-400/30 bg-red-400/10 px-4 py-3 text-sm text-red-300">{errorParam}</div>}
 
-      <section className="card-panel p-5 sm:p-6">
-        <h2 className="mb-4 text-base font-bold">Nova empresa</h2>
-        <CompanyForm niches={niches} />
-      </section>
+      {isAdmin && (
+        <section className="card-panel p-5 sm:p-6">
+          <h2 className="mb-4 text-base font-bold">Nova empresa</h2>
+          <CompanyForm niches={niches} />
+        </section>
+      )}
 
       <div className="grid gap-4 md:grid-cols-2">
         {rows.map(({ company, nicheIds }) => (
@@ -77,6 +82,7 @@ export default async function CompaniesPage({
               {nicheIds.length === 0 && <span className="text-xs text-zinc-400">nenhum nicho vinculado</span>}
             </div>
 
+            {isAdmin && (
             <details className="mt-4 border-t border-zinc-800 pt-3">
               <summary className="flex cursor-pointer items-center gap-2 text-sm font-medium text-amber-300">
                 <Pencil className="h-4 w-4" aria-hidden /> Editar / excluir
@@ -92,6 +98,7 @@ export default async function CompaniesPage({
                 </form>
               </div>
             </details>
+            )}
           </article>
         ))}
       </div>

@@ -76,9 +76,11 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
             {data.total} registro(s) · página {data.page} de {data.pages}
           </p>
         </div>
-        <Link href="/leads/novo" className="btn-primary-native">
-          <Plus className="h-4 w-4" aria-hidden /> Novo lead
-        </Link>
+        {scope.role !== "viewer" && (
+          <Link href="/leads/novo" className="btn-primary-native">
+            <Plus className="h-4 w-4" aria-hidden /> Novo lead
+          </Link>
+        )}
       </div>
 
       <form method="get" action="/leads" className="card-panel grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-6">

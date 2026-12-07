@@ -23,9 +23,10 @@ export interface PipelineLead {
 interface PipelineBoardProps {
   stages: Stage[];
   leads: PipelineLead[];
+  canEdit?: boolean;
 }
 
-export function PipelineBoard({ stages, leads: initialLeads }: PipelineBoardProps) {
+export function PipelineBoard({ stages, leads: initialLeads, canEdit = true }: PipelineBoardProps) {
   const router = useRouter();
   const [leads, setLeads] = useState(initialLeads);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -34,7 +35,7 @@ export function PipelineBoard({ stages, leads: initialLeads }: PipelineBoardProp
   const [savingId, setSavingId] = useState<string | null>(null);
 
   async function dropOn(stageKey: string) {
-    if (!dragId) return;
+    if (!dragId || !canEdit) return;
     const lead = leads.find((l) => l.id === dragId);
     setDragId(null);
     setOverStage(null);
@@ -93,7 +94,7 @@ export function PipelineBoard({ stages, leads: initialLeads }: PipelineBoardProp
                 {columnLeads.map((lead) => (
                   <article
                     key={lead.id}
-                    draggable
+                    draggable={canEdit}
                     onDragStart={(e) => {
                       setDragId(lead.id);
                       e.dataTransfer.effectAllowed = "move";
@@ -132,7 +133,11 @@ export function PipelineBoard({ stages, leads: initialLeads }: PipelineBoardProp
           );
         })}
       </div>
-      <p className="text-xs text-zinc-400">Arraste um card entre colunas para mudar a etapa (salvo automaticamente).</p>
+      <p className="text-xs text-zinc-400">
+        {canEdit
+          ? "Arraste um card entre colunas para mudar a etapa (salvo automaticamente)."
+          : "Modo somente leitura: você pode acompanhar o funil, mas não mover cards."}
+      </p>
     </div>
   );
 }

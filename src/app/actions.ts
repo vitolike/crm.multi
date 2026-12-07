@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { CustomField } from "@/db/schema";
+import { requireRole } from "@/lib/current-user";
 import { AppError } from "@/lib/errors";
 import {
   createCompany,
@@ -122,6 +123,7 @@ async function parseLeadForm(fd: FormData): Promise<LeadCreateInput> {
 
 export async function createLeadAction(_prev: FormState, fd: FormData): Promise<FormState> {
   try {
+    await requireRole(["admin", "operator"]);
     const input = await parseLeadForm(fd);
     const { lead } = await upsertLead(input, "ui");
     revalidateLeadPaths(lead.id);
@@ -133,6 +135,7 @@ export async function createLeadAction(_prev: FormState, fd: FormData): Promise<
 
 export async function updateLeadAction(_prev: FormState, fd: FormData): Promise<FormState> {
   try {
+    await requireRole(["admin", "operator"]);
     const id = str(fd, "lead_id");
     if (!id) return { error: "Lead nao identificado." };
     const input = await leadPatchSchema.parse({
@@ -152,6 +155,7 @@ export async function updateLeadStatusAction(
   status: string,
 ): Promise<{ ok: boolean; error?: string }> {
   try {
+    await requireRole(["admin", "operator"]);
     await updateLead(leadId, { status }, "ui:pipeline");
     revalidateLeadPaths(leadId);
     return { ok: true };
@@ -163,6 +167,7 @@ export async function updateLeadStatusAction(
 /** Form rapido de troca de etapa na pagina do lead. */
 export async function updateLeadStatusFormAction(_prev: FormState, fd: FormData): Promise<FormState> {
   try {
+    await requireRole(["admin", "operator"]);
     const id = str(fd, "lead_id");
     const status = str(fd, "status");
     if (!id || !status) return { error: "Selecione a etapa." };
@@ -177,6 +182,8 @@ export async function updateLeadStatusFormAction(_prev: FormState, fd: FormData)
 export async function deleteLeadAction(fd: FormData): Promise<void> {
   const id = str(fd, "lead_id");
   if (!id) redirect("/leads");
+  const guard = await requireRole(["admin", "operator"]).catch(() => null);
+  if (!guard) redirect(`/leads/${id}?error=${encodeURIComponent("Sem permissão para excluir leads.")}`);
   try {
     await deleteLead(id);
   } catch (err) {
@@ -221,6 +228,7 @@ function nicheBodyFromForm(fd: FormData) {
 
 export async function createNicheAction(_prev: FormState, fd: FormData): Promise<FormState> {
   try {
+    await requireRole(["admin"]);
     const input = nicheCreateSchema.parse(nicheBodyFromForm(fd));
     await createNiche(input);
     revalidatePath("/niches");
@@ -233,6 +241,7 @@ export async function createNicheAction(_prev: FormState, fd: FormData): Promise
 
 export async function updateNicheAction(_prev: FormState, fd: FormData): Promise<FormState> {
   try {
+    await requireRole(["admin"]);
     const id = str(fd, "niche_id");
     if (!id) return { error: "Nicho nao identificado." };
     const patch = nichePatchSchema.parse(nicheBodyFromForm(fd));
@@ -248,6 +257,8 @@ export async function updateNicheAction(_prev: FormState, fd: FormData): Promise
 export async function deleteNicheAction(fd: FormData): Promise<void> {
   const id = str(fd, "niche_id");
   if (!id) redirect("/niches");
+  const guard = await requireRole(["admin"]).catch(() => null);
+  if (!guard) redirect(`/niches?error=${encodeURIComponent("Somente administradores podem excluir nichos.")}`);
   try {
     await deleteNiche(id);
   } catch (err) {
@@ -273,6 +284,7 @@ function companyBodyFromForm(fd: FormData) {
 
 export async function createCompanyAction(_prev: FormState, fd: FormData): Promise<FormState> {
   try {
+    await requireRole(["admin"]);
     const input = companyCreateSchema.parse(companyBodyFromForm(fd));
     await createCompany(input);
     revalidatePath("/companies");
@@ -285,6 +297,7 @@ export async function createCompanyAction(_prev: FormState, fd: FormData): Promi
 
 export async function updateCompanyAction(_prev: FormState, fd: FormData): Promise<FormState> {
   try {
+    await requireRole(["admin"]);
     const id = str(fd, "company_id");
     if (!id) return { error: "Empresa nao identificada." };
     const patch = companyPatchSchema.parse(companyBodyFromForm(fd));
@@ -300,6 +313,8 @@ export async function updateCompanyAction(_prev: FormState, fd: FormData): Promi
 export async function deleteCompanyAction(fd: FormData): Promise<void> {
   const id = str(fd, "company_id");
   if (!id) redirect("/companies");
+  const guard = await requireRole(["admin"]).catch(() => null);
+  if (!guard) redirect(`/companies?error=${encodeURIComponent("Somente administradores podem excluir empresas.")}`);
   try {
     await deleteCompany(id);
   } catch (err) {
@@ -312,5 +327,6 @@ export async function deleteCompanyAction(fd: FormData): Promise<void> {
 
 /** Mantido para revalidacoes simples a partir de componentes cliente. */
 export async function getLeadAction(id: string) {
+  await requireRole(["admin", "operator", "viewer"]);
   return getLead(id);
 }

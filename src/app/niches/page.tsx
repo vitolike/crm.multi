@@ -2,6 +2,7 @@ import { Layers, Pencil, Route, Target, Trash2 } from "lucide-react";
 import { deleteNicheAction } from "@/app/actions";
 import { DbErrorPanel } from "@/components/db-error";
 import { NicheForm } from "@/components/niche-form";
+import { getScope } from "@/lib/scope";
 import { getStats, listNiches } from "@/lib/services";
 
 export const dynamic = "force-dynamic";
@@ -12,6 +13,8 @@ export default async function NichesPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const sp = await searchParams;
+  const { role } = await getScope();
+  const isAdmin = role === "admin";
   const notice = sp.created ? "Nicho criado." : sp.updated ? "Nicho atualizado." : null;
   const errorParam = typeof sp.error === "string" ? sp.error : null;
 
@@ -41,10 +44,12 @@ export default async function NichesPage({
       {notice && <div className="rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-4 py-3 text-sm text-emerald-300">{notice}</div>}
       {errorParam && <div className="rounded-xl border border-red-400/30 bg-red-400/10 px-4 py-3 text-sm text-red-300">{errorParam}</div>}
 
-      <section className="card-panel p-5 sm:p-6">
-        <h2 className="mb-4 text-base font-bold">Novo nicho</h2>
-        <NicheForm />
-      </section>
+      {isAdmin && (
+        <section className="card-panel p-5 sm:p-6">
+          <h2 className="mb-4 text-base font-bold">Novo nicho</h2>
+          <NicheForm />
+        </section>
+      )}
 
       <div className="grid gap-4 md:grid-cols-2">
         {niches.map((niche) => (
@@ -83,6 +88,7 @@ export default async function NichesPage({
               </p>
             )}
 
+            {isAdmin && (
             <details className="mt-4 border-t border-zinc-800 pt-3">
               <summary className="flex cursor-pointer items-center gap-2 text-sm font-medium text-amber-300">
                 <Pencil className="h-4 w-4" aria-hidden /> Editar / excluir
@@ -98,6 +104,7 @@ export default async function NichesPage({
                 </form>
               </div>
             </details>
+            )}
           </article>
         ))}
       </div>

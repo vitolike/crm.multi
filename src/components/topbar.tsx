@@ -4,21 +4,45 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Building2,
+  ChevronDown,
   Layers,
   LayoutDashboard,
+  LogOut,
   Plus,
   Search,
   Spade,
   SquareKanban,
   Target,
+  UserCog,
+  UserRound,
 } from "lucide-react";
+import { logoutAction } from "@/app/auth-actions";
+import { ROLE_LABELS } from "@/lib/roles";
 import { COMPANY_COOKIE, NICHE_COOKIE } from "@/lib/scope-cookies";
+
+interface TopbarUser {
+  name: string;
+  email: string;
+  role: "admin" | "operator" | "viewer";
+  companyId: string | null;
+  companyName: string | null;
+}
 
 interface TopbarProps {
   companies: { id: string; name: string }[];
   niches: { id: string; name: string }[];
   companyId?: string;
   nicheId?: string;
+  user?: TopbarUser | null;
+}
+
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  return ((parts[0]?.[0] ?? "?") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
+}
+
+function closeDetails(event: React.MouseEvent<HTMLElement>) {
+  event.currentTarget.closest("details")?.removeAttribute("open");
 }
 
 function setCookie(name: string, value: string) {
@@ -29,8 +53,9 @@ function setCookie(name: string, value: string) {
   }
 }
 
-export function Topbar({ companies, niches, companyId, nicheId }: TopbarProps) {
+export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarProps) {
   const router = useRouter();
+  const canCreateLead = user?.role === "admin" || user?.role === "operator";
 
   return (
     <header className="sticky top-0 z-30 border-b border-[#1e2c25] bg-[#0b100e]/85 backdrop-blur">
@@ -43,6 +68,12 @@ export function Topbar({ companies, niches, companyId, nicheId }: TopbarProps) {
           <span className="font-display text-sm font-bold tracking-wide">CRM Multi</span>
         </div>
 
+        {user?.companyId ? (
+          <span className="flex min-h-11 items-center gap-2 rounded-xl border border-zinc-700 bg-[#0d1410] px-3 text-xs font-semibold text-zinc-200">
+            <Building2 className="h-3.5 w-3.5 text-amber-400" aria-hidden />
+            {user.companyName ?? "Minha empresa"}
+          </span>
+        ) : (
         <label className="flex items-center gap-2 text-xs font-semibold text-zinc-400">
           <Building2 className="h-3.5 w-3.5 text-amber-400" aria-hidden />
           Empresa
@@ -63,6 +94,7 @@ export function Topbar({ companies, niches, companyId, nicheId }: TopbarProps) {
             ))}
           </select>
         </label>
+        )}
 
         <label className="flex items-center gap-2 text-xs font-semibold text-zinc-400">
           <Layers className="h-3.5 w-3.5 text-amber-400" aria-hidden />
@@ -111,10 +143,61 @@ export function Topbar({ companies, niches, companyId, nicheId }: TopbarProps) {
           </a>
         </nav>
 
-        <Link href="/leads/novo" className="btn-primary-native">
-          <Plus className="h-4 w-4" aria-hidden />
-          Novo lead
-        </Link>
+        {canCreateLead && (
+          <Link href="/leads/novo" className="btn-primary-native">
+            <Plus className="h-4 w-4" aria-hidden />
+            Novo lead
+          </Link>
+        )}
+
+        {user && (
+          <details className="relative">
+            <summary
+              className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl border border-zinc-700 bg-[#18231e] pr-2.5 pl-1.5 transition hover:bg-[#1f2d26] [&::-webkit-details-marker]:hidden"
+              aria-label={`Conta de ${user.name}`}
+            >
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-400 text-xs font-bold text-zinc-950">
+                {initials(user.name)}
+              </span>
+              <span className="hidden max-w-32 truncate text-sm font-medium md:block">{user.name}</span>
+              <ChevronDown className="h-4 w-4 text-zinc-400" aria-hidden />
+            </summary>
+            <div className="card-panel absolute top-full right-0 z-50 mt-2 w-64 p-2 shadow-2xl shadow-black/50">
+              <div className="border-b border-zinc-800 px-3 py-2.5">
+                <p className="truncate text-sm font-semibold text-zinc-50">{user.name}</p>
+                <p className="truncate text-xs text-zinc-400">{user.email}</p>
+                <p className="mt-1 text-xs font-medium text-amber-300">
+                  {ROLE_LABELS[user.role]}
+                  {user.companyName ? ` · ${user.companyName}` : ""}
+                </p>
+              </div>
+              <Link
+                href="/profile"
+                onClick={closeDetails}
+                className="mt-1 flex min-h-11 items-center gap-2.5 rounded-lg px-3 text-sm text-zinc-200 hover:bg-zinc-800"
+              >
+                <UserRound className="h-4 w-4 text-amber-300" aria-hidden /> Meu perfil
+              </Link>
+              {user.role === "admin" && (
+                <Link
+                  href="/settings/users"
+                  onClick={closeDetails}
+                  className="flex min-h-11 items-center gap-2.5 rounded-lg px-3 text-sm text-zinc-200 hover:bg-zinc-800"
+                >
+                  <UserCog className="h-4 w-4 text-amber-300" aria-hidden /> Usuários
+                </Link>
+              )}
+              <form action={logoutAction}>
+                <button
+                  type="submit"
+                  className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm font-medium text-red-300 hover:bg-red-400/10"
+                >
+                  <LogOut className="h-4 w-4" aria-hidden /> Sair
+                </button>
+              </form>
+            </div>
+          </details>
+        )}
       </div>
     </header>
   );

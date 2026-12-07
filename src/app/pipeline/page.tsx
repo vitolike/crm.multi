@@ -89,7 +89,7 @@ export default async function PipelinePage() {
           <Link href="/leads/novo" className="font-medium text-amber-300 underline">Criar o primeiro lead</Link>
         </div>
       ) : (
-        <PipelineBoard stages={stages} leads={boardLeads} />
+        <PipelineBoard stages={stages} leads={boardLeads} canEdit={scope.role !== "viewer"} />
       )}
     </div>
   );

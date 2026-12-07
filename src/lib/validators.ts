@@ -139,3 +139,38 @@ export const leadListQuerySchema = z.object({
 export type LeadCreateInput = z.infer<typeof leadCreateSchema>;
 export type LeadPatchInput = z.infer<typeof leadPatchSchema>;
 export type LeadListQuery = z.infer<typeof leadListQuerySchema>;
+
+/* ------------------------------------------------------- login / usuarios */
+
+export const loginSchema = z.object({
+  email: z.string().trim().toLowerCase().email("Informe um e-mail válido").max(254),
+  password: z.string().min(1, "Informe a senha").max(200),
+});
+
+export const updateProfileSchema = z.object({
+  name: z.string().trim().min(2, "Nome muito curto").max(160),
+});
+
+export const changePasswordSchema = z
+  .object({
+    current_password: z.string().min(1, "Informe a senha atual"),
+    new_password: z.string().min(8, "A nova senha precisa de ao menos 8 caracteres").max(200),
+    confirm_password: z.string().min(1, "Confirme a nova senha"),
+  })
+  .refine((d) => d.new_password === d.confirm_password, {
+    message: "A confirmação não confere com a nova senha.",
+    path: ["confirm_password"],
+  });
+
+export const createUserSchema = z.object({
+  name: z.string().trim().min(2, "Nome muito curto").max(160),
+  email: z.string().trim().toLowerCase().email("Informe um e-mail válido").max(254),
+  password: z.string().min(8, "A senha precisa de ao menos 8 caracteres").max(200),
+  role: z.enum(["admin", "operator", "viewer"]),
+  company_id: z.preprocess(
+    (v) => (v === "" || v === undefined ? null : v),
+    z.string().uuid().nullable().optional(),
+  ),
+});
+
+export type CreateUserInput = z.infer<typeof createUserSchema>;

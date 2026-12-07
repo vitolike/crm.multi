@@ -117,6 +117,29 @@ export const leadActivities = crmSchema.table(
   (t) => [index("idx_lead_activities_lead_created").on(t.leadId, t.createdAt)],
 );
 
+export const USER_ROLES = ["admin", "operator", "viewer"] as const;
+export type UserRole = (typeof USER_ROLES)[number];
+
+export const users = crmSchema.table(
+  "users",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    email: text("email").notNull(),
+    passwordHash: text("password_hash").notNull(),
+    role: text("role").$type<UserRole>().notNull().default("operator"),
+    companyId: uuid("company_id").references(() => companies.id, { onDelete: "set null" }),
+    isActive: boolean("is_active").notNull().default(true),
+    lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_users_email_lower").on(sql`lower(${t.email})`),
+    index("idx_users_company_id").on(t.companyId),
+  ],
+);
+
 export const apiKeys = crmSchema.table("api_keys", {
   id: uuid("id").primaryKey().defaultRandom(),
   companyId: uuid("company_id").references(() => companies.id, { onDelete: "cascade" }),
@@ -153,6 +176,7 @@ export type Niche = typeof niches.$inferSelect;
 export type Company = typeof companies.$inferSelect;
 export type LeadActivity = typeof leadActivities.$inferSelect;
 export type ApiKeyRow = typeof apiKeys.$inferSelect;
+export type User = typeof users.$inferSelect;
 
 export const DEFAULT_STAGES: Stage[] = [
   { key: "novo", label: "Novo", color: "#2563eb" },

@@ -122,6 +122,25 @@ curl -X POST http://localhost/api/v1/leads \
 
 Descubra os IDs com `GET /api/v1/companies` e `GET /api/v1/niches`. A tela **Integrações / API** do painel mostra esses exemplos já preenchidos com os IDs do ambiente.
 
+## Login e perfis (painel web)
+
+Todas as telas exigem login (middleware + sessão HMAC em cookie `httpOnly`); a API `/api/v1` continua **somente por API Key**. Usuários vivem em `crm_multi.users` (senha scrypt), com papéis:
+
+| Perfil | Acesso |
+|---|---|
+| `admin` | Tudo: leads, pipeline, nichos/empresas (CRUD) e gestão de usuários |
+| `operator` | Leads e pipeline (criar/editar/mover); nichos/empresas somente leitura |
+| `viewer` | Somente leitura em tudo |
+
+Opcionalmente, um usuário pode ser restrito a uma **empresa** (`company_id`): ele só enxerga leads dela. A tela **Usuários** (`/settings/users`, só admins) cria/desativa contas; **Meu perfil** (`/profile`) permite trocar nome e senha.
+
+```bash
+# .env.local: AUTH_SECRET + ADMIN_EMAIL / ADMIN_PASSWORD / ADMIN_NAME
+npm run auth:seed-admin   # cria/atualiza o admin inicial
+```
+
+Variáveis: `AUTH_SECRET` (segredo de assinatura da sessão, obrigatório) e `AUTH_COOKIE_SECURE=true` apenas se quiser forçar o cookie `Secure`.
+
 ## Telas
 
 - **Dashboard** — KPIs, por etapa, por nicho e leads recentes.
@@ -140,3 +159,4 @@ Descubra os IDs com `GET /api/v1/companies` e `GET /api/v1/niches`. A tela **Int
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run db:migrate` | Aplica `db/migrations/*.sql` (idempotente) + registra a 1ª chave de `CRM_API_KEYS` em `api_keys` |
 | `npm run db:studio` | Drizzle Studio (introspecção do schema `crm_multi`) |
+| `npm run auth:seed-admin` | Cria/atualiza o usuário admin (de `ADMIN_*` no `.env.local`) |
