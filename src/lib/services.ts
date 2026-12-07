@@ -312,8 +312,10 @@ export async function deleteNiche(id: string): Promise<void> {
 /* ===================================================================== */
 
 export async function listCompanies() {
-  const rows = await db.select().from(companies).orderBy(companies.name);
-  const links = await db.select().from(companyNiches);
+  const [rows, links] = await Promise.all([
+    db.select().from(companies).orderBy(companies.name),
+    db.select().from(companyNiches),
+  ]);
   const byCompany = new Map<string, string[]>();
   for (const l of links) {
     byCompany.set(l.companyId, [...(byCompany.get(l.companyId) ?? []), l.nicheId]);
@@ -845,75 +847,80 @@ export async function addLeadNote(id: string, note: string, actor = "ui"): Promi
 /* Dashboard / stats                                                      */
 /* ===================================================================== */
 
+const WON_STATUSES = ["ganho", "ativo", "primeiro_deposito", "atendido"];
+
 export async function getStats(companyId?: string, nicheId?: string) {
   const scope = and(
     companyId ? eq(leads.companyId, companyId) : undefined,
     nicheId ? eq(leads.nicheId, nicheId) : undefined,
   );
-  const [{ total }] = await db
-    .select({ total: count() })
-    .from(leads)
-    .where(scope);
-  const byStatusRows = await db
-    .select({ status: leads.status, value: count() })
-    .from(leads)
-    .where(scope)
-    .groupBy(leads.status);
-  const byNicheRows = await db
-    .select({ nicheId: leads.nicheId, value: count() })
-    .from(leads)
-    .where(scope)
-    .groupBy(leads.nicheId);
-  const recent = await db
-    .select()
-    .from(leads)
-    .where(scope)
-    .orderBy(desc(leads.createdAt))
-    .limit(8);
-  // Follow-ups vencidos/para hoje (metadata.follow_up_at, exceto etapas fechadas)
-  const followUps = await db
-    .select()
-    .from(leads)
-    .where(
-      and(
-        scope,
-        sql`(${leads.metadata}->>'follow_up_at')::date <= CURRENT_DATE`,
-        sql`${leads.status} NOT IN ('ganho', 'perdido')`,
-      ),
-    )
-    .orderBy(sql`(${leads.metadata}->>'follow_up_at')::date ASC`)
-    .limit(10);
-  const recentActivities = await db
-    .select({
-      id: leadActivities.id,
-      type: leadActivities.type,
-      title: leadActivities.title,
-      description: leadActivities.description,
-      actor: leadActivities.actor,
-      createdAt: leadActivities.createdAt,
-      leadId: leads.id,
-      leadName: leads.name,
-    })
-    .from(leadActivities)
-    .innerJoin(leads, eq(leadActivities.leadId, leads.id))
-    .where(scope)
-    .orderBy(desc(leadActivities.createdAt))
-    .limit(8);
+  // ponytail: um unico scan agrupado (status x nicho) deriva total/won/por-status/
+  // por-nicho em memoria — com milhoes de leads, 3 scans sequenciais estouravam o
+  // timeout do dashboard (500). Cache de agregados so se o scan medido voltar a doer.
+  const [grouped, recent, followUps, recentActivities, allNiches] = await Promise.all([
+    db
+      .select({ status: leads.status, nicheId: leads.nicheId, value: count() })
+      .from(leads)
+      .where(scope)
+      .groupBy(leads.status, leads.nicheId),
+    db.select().from(leads).where(scope).orderBy(desc(leads.createdAt)).limit(8),
+    // Follow-ups vencidos/para hoje (metadata.follow_up_at, exceto etapas fechadas).
+    // Sem cast ::date: um valor invalido importado derrubava o dashboard inteiro.
+    // Comparacao textual ISO (aaaa-mm-dd...) < amanha atende e casa com o indice
+    // parcial idx_leads_follow_up_at (migration 0013).
+    db
+      .select()
+      .from(leads)
+      .where(
+        and(
+          scope,
+          sql`${leads.metadata} ? 'follow_up_at'`,
+          sql`(${leads.metadata}->>'follow_up_at') ~ '^\d{4}-\d{2}-\d{2}'`,
+          sql`(${leads.metadata}->>'follow_up_at') < (CURRENT_DATE + 1)::text`,
+          sql`${leads.status} NOT IN ('ganho', 'perdido')`,
+        ),
+      )
+      .orderBy(sql`(${leads.metadata}->>'follow_up_at') ASC`)
+      .limit(10),
+    db
+      .select({
+        id: leadActivities.id,
+        type: leadActivities.type,
+        title: leadActivities.title,
+        description: leadActivities.description,
+        actor: leadActivities.actor,
+        createdAt: leadActivities.createdAt,
+        leadId: leads.id,
+        leadName: leads.name,
+      })
+      .from(leadActivities)
+      .innerJoin(leads, eq(leadActivities.leadId, leads.id))
+      .where(scope)
+      .orderBy(desc(leadActivities.createdAt))
+      .limit(8),
+    listNiches(),
+  ]);
 
-  const allNiches = await listNiches();
   const nicheName = new Map(allNiches.map((n) => [n.id, n.name]));
-  const won = byStatusRows
-    .filter((r) => ["ganho", "ativo", "primeiro_deposito", "atendido"].includes(r.status))
-    .reduce((acc, r) => acc + r.value, 0);
+  let total = 0;
+  let won = 0;
+  const byStatus = new Map<string, number>();
+  const byNiche = new Map<string, number>();
+  for (const r of grouped) {
+    total += r.value;
+    if (WON_STATUSES.includes(r.status)) won += r.value;
+    byStatus.set(r.status, (byStatus.get(r.status) ?? 0) + r.value);
+    byNiche.set(r.nicheId, (byNiche.get(r.nicheId) ?? 0) + r.value);
+  }
 
   return {
     total,
     won,
-    byStatus: byStatusRows,
-    byNiche: byNicheRows.map((r) => ({
-      nicheId: r.nicheId,
-      name: nicheName.get(r.nicheId) ?? r.nicheId,
-      value: r.value,
+    byStatus: [...byStatus].map(([status, value]) => ({ status, value })),
+    byNiche: [...byNiche].map(([id, value]) => ({
+      nicheId: id,
+      name: nicheName.get(id) ?? id,
+      value,
     })),
     recent,
     followUps,

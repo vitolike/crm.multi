@@ -26,21 +26,26 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     );
   }
 
-  const scope = await getScope();
+  // Escopo (1 query de usuario, cacheada) em paralelo com empresas/nichos:
+  // sequencial custava um round-trip extra por request.
+  const scopePromise = getScope();
 
   let companies: { id: string; name: string }[] = [];
   let niches: { id: string; name: string }[] = [];
   let dbOk = true;
-  let user: Awaited<ReturnType<typeof getCurrentUser>> = null;
   try {
     const [companyRows, nicheRows] = await Promise.all([listCompanies(), listNiches()]);
     companies = companyRows.map(({ company }) => ({ id: company.id, name: company.name }));
     niches = nicheRows.map((n) => ({ id: n.id, name: n.name }));
-    user = await getCurrentUser().catch(() => null);
   } catch (err) {
     dbOk = false;
     console.error("[layout] falha ao carregar empresas/nichos:", err);
   }
+  const [scope, currentUser] = await Promise.all([
+    scopePromise,
+    getCurrentUser().catch(() => null),
+  ]);
+  const user: Awaited<ReturnType<typeof getCurrentUser>> = dbOk ? currentUser : null;
 
   // Cookie de sessao presente mas usuario nao existe mais (excluido/desativado):
   // limpa a sessao em vez de deixar o navegador preso entre login e dashboard.

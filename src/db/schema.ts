@@ -103,6 +103,12 @@ export const leads = crmSchema.table(
     // Migration 0008: composto substitui o par (company_id, status).
     index("idx_leads_company_status_created").on(t.companyId, t.status, desc(t.createdAt)),
     index("idx_leads_metadata_gin").using("gin", t.metadata),
+    // Migration 0013: parcial, p/ follow-ups do dashboard sem seq scan.
+    index("idx_leads_follow_up_at")
+      .on(sql`(${t.metadata}->>'follow_up_at')`)
+      .where(sql`${t.metadata} ? 'follow_up_at'`),
+    // Migration 0013: covering dos agregados do dashboard (index-only scan).
+    index("idx_leads_company_status_niche").on(t.companyId, t.status, t.nicheId),
     // Migration 0008: pg_trgm p/ busca ILIKE '%termo%' (services.ts).
     index("idx_leads_name_trgm").using("gin", sql`${t.name} gin_trgm_ops`),
     index("idx_leads_email_trgm").using("gin", sql`${t.email} gin_trgm_ops`),

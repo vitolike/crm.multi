@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { eq } from "drizzle-orm";
 import { db } from "@/db/client";
@@ -13,8 +14,12 @@ export interface CurrentUser {
   companyId: string | null;
 }
 
-/** Usuario logado (payload do cookie + registro atual no banco). Server-only. */
-export async function getCurrentUser(): Promise<CurrentUser | null> {
+/**
+ * Usuario logado (payload do cookie + registro atual no banco). Server-only.
+ * cache() do React: 1 query por request, nao importa quantas telas/layout
+ * chamem (layout + getScope + pagina repetiam a mesma consulta 3x).
+ */
+export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   const store = await cookies();
   const payload = await verifySessionToken(store.get(SESSION_COOKIE)?.value);
   if (!payload) return null;
@@ -32,7 +37,7 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     role: user.role,
     companyId: user.companyId,
   };
-}
+});
 
 /** Exige usuario autenticado com um dos papeis; lanca AppError (401/403). */
 export async function requireRole(roles: UserRole[]): Promise<CurrentUser> {
