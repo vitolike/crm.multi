@@ -418,6 +418,9 @@ Rotas principais (65 paths em `GET /api/v1/igaming/openapi`): `players (+ledger/
 
 **Critérios de aceite — status honesto:** ✅ idempotência de eventos/bônus/jackpot/resgates, run ativa única de jornada, cascata + bloqueio sem opt-in, quiet hours/cap, milestone de acumulador, missão expirada não reivindicável, saldo nunca negativo no resgate, orçamento de bônus nunca excedido, wagering por contribuição, seed auditável + χ², scoring explicável com AUC/drift calculados — cobertos por `src/lib/igaming/__tests__/domain.test.ts` (22 testes) e pelo smoke (36/36 em produção). ⚠️ Sem Kafka/Redis/WebSocket nem garantias de p95/5k ev/s medidas (dependem de infra de carga); segmentos avaliados em memória (push-down SQL p/ 1M fica como evolução); push/Viber/IVR/popup simulados sem provedor; IA é referência explicável (o AUC ≥ 0,75 da spec só se afirma com o dataset rotulado do operador, via `/ai/evaluate`); editor visual de jornada é JSON (canvas de flows do chat pode ser reusado depois).
 
+## Auditoria & logs
+Módulo transversal (`src/lib/audit/`, migration `0012`): trilha de auditoria imutável com hash-chain anti-adulteração (`audit_events`), logs estruturados da aplicação (`app_logs`), detecção de anomalias, exportação CSV/JSON e retenção configurável por empresa (`audit_settings`). Tela em **/admin/audit** (Sistema → Auditoria & logs, somente admin) e API em `/api/admin/audit/*` (eventos, logs, stats, verify, export, settings, purge). Detalhes em [docs/audit-logs.md](docs/audit-logs.md).
+
 ## Scripts
 
 | Comando | Ação |
@@ -432,3 +435,4 @@ Rotas principais (65 paths em `GET /api/v1/igaming/openapi`): `players (+ledger/
 | `npm run smoke:igaming` | Smoke E2E HTTP do iGaming (requer server no ar; `IG_SMOKE_BASE`) |
 | `npm test` | Testes Vitest (domínio/schemas/rotas; integração com banco é opt-in via `ADMIN_APPS_DB_TEST=1`) |
 | `npm run check:inputs` | Garante que inputs novos usam o design system (`src/components/form-fields.tsx`) |
+| `npm run audit:purge` | Expurgo por retenção de auditoria/logs (`--days-audit=365 --days-logs=90 [--company=<uuid>]`) |

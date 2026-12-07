@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { AppError } from "./errors";
+import { logError } from "./audit/logger";
 
 /** Sucesso padrao: { success: true, data, message? } */
 export function ok<T>(data: T, status = 200, message?: string) {
@@ -31,6 +32,7 @@ export function handleApiError(err: unknown) {
     return fail(422, "invalid_payload", "Payload invalido.", err.flatten());
   }
   if (err instanceof AppError) {
+    if (err.status >= 500) logError("api", err, { code: err.code, status: err.status });
     return fail(err.status, err.code, err.message, err.details);
   }
   // Erros do PostgreSQL (postgres.js aninha em `cause`)
@@ -43,7 +45,8 @@ export function handleApiError(err: unknown) {
   if (pgCode === "23505") {
     return fail(409, "conflict", "Registro duplicado (violacao de unicidade).");
   }
-  console.error("[api] erro nao tratado:", err);
+  // Log estruturado (console + crm_multi.app_logs, fire-and-forget).
+  logError("api", err, { code: "internal_error", status: 500 });
   return fail(500, "internal_error", "Erro interno do servidor.");
 }
 

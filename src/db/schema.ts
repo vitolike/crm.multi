@@ -2062,3 +2062,100 @@ export type CxRoutingRuleRow = typeof cxRoutingRules.$inferSelect;
 export type CxWorkflowRow = typeof cxWorkflows.$inferSelect;
 export type CxSegmentRow = typeof cxSegments.$inferSelect;
 export type CxJourneyRow = typeof cxJourneys.$inferSelect;
+
+/* ===================================================================== */
+/* Auditoria & Logs (migration 0012) — transversal a todos os módulos.   */
+/* Trilha append-only com hash-chain; ver src/lib/audit/.                */
+/* ===================================================================== */
+
+export const AUDIT_ACTOR_TYPES = ["user", "api_key", "system", "webhook", "anonymous"] as const;
+export type AuditActorType = (typeof AUDIT_ACTOR_TYPES)[number];
+
+export const AUDIT_SOURCES = ["ui", "api", "webhook", "cron", "system", "script"] as const;
+export type AuditSource = (typeof AUDIT_SOURCES)[number];
+
+export const LOG_LEVELS = ["debug", "info", "warn", "error", "fatal"] as const;
+export type LogLevel = (typeof LOG_LEVELS)[number];
+
+export const auditEvents = crmSchema.table(
+  "audit_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").references(() => companies.id, { onDelete: "set null" }),
+    actorType: text("actor_type").$type<AuditActorType>().notNull().default("system"),
+    actorId: text("actor_id"),
+    actorLabel: text("actor_label"),
+    actorRole: text("actor_role"),
+    action: text("action").notNull(),
+    category: text("category").notNull().default("general"),
+    entityType: text("entity_type").notNull().default(""),
+    entityId: text("entity_id").notNull().default(""),
+    summary: text("summary").notNull().default(""),
+    before: jsonb("before").$type<Record<string, unknown> | null>(),
+    after: jsonb("after").$type<Record<string, unknown> | null>(),
+    detail: jsonb("detail").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    source: text("source").$type<AuditSource>().notNull().default("system"),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+    requestId: text("request_id"),
+    prevHash: text("prev_hash"),
+    hash: text("hash").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_audit_events_hash").on(t.hash),
+    index("idx_audit_events_created").on(desc(t.createdAt)),
+    index("idx_audit_events_company_created").on(t.companyId, desc(t.createdAt)),
+    index("idx_audit_events_actor_created").on(t.actorId, desc(t.createdAt)),
+    index("idx_audit_events_action_created").on(t.action, desc(t.createdAt)),
+    index("idx_audit_events_category_created").on(t.category, desc(t.createdAt)),
+    index("idx_audit_events_entity").on(t.entityType, t.entityId, desc(t.createdAt)),
+    index("idx_audit_events_request").on(t.requestId),
+  ],
+);
+
+export const appLogs = crmSchema.table(
+  "app_logs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    level: text("level").$type<LogLevel>().notNull().default("info"),
+    module: text("module").notNull().default("app"),
+    message: text("message").notNull(),
+    meta: jsonb("meta").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    error: text("error"),
+    stack: text("stack"),
+    companyId: uuid("company_id").references(() => companies.id, { onDelete: "set null" }),
+    userId: text("user_id"),
+    requestId: text("request_id"),
+    env: text("env").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_app_logs_created").on(desc(t.createdAt)),
+    index("idx_app_logs_level_created").on(t.level, desc(t.createdAt)),
+    index("idx_app_logs_module_created").on(t.module, desc(t.createdAt)),
+    index("idx_app_logs_request").on(t.requestId),
+    index("idx_app_logs_company_created").on(t.companyId, desc(t.createdAt)),
+  ],
+);
+
+export const auditSettings = crmSchema.table(
+  "audit_settings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").references(() => companies.id, { onDelete: "cascade" }),
+    enabled: boolean("enabled").notNull().default(true),
+    minLevel: text("min_level").$type<LogLevel>().notNull().default("info"),
+    retentionDaysAudit: integer("retention_days_audit").notNull().default(365),
+    retentionDaysLogs: integer("retention_days_logs").notNull().default(90),
+    updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("uq_audit_settings_scope").on(sql`coalesce(${t.companyId}::text, '__platform__')`)],
+);
+
+export type AuditEventRow = typeof auditEvents.$inferSelect;
+export type NewAuditEvent = typeof auditEvents.$inferInsert;
+export type AppLogRow = typeof appLogs.$inferSelect;
+export type AuditSettingsRow = typeof auditSettings.$inferSelect;

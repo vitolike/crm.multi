@@ -17,6 +17,17 @@ import {
   updateProfileSchema,
 } from "@/lib/validators";
 import type { FormState } from "@/lib/form-state";
+import {
+  actorFromCurrentUser,
+  auditBestEffort,
+  auditCurrentUserAction,
+  contextFromCurrentRequest,
+} from "@/lib/audit/context";
+
+/** Ator de auditoria a partir da linha do usuário (login ainda sem sessão lida). */
+function userActor(u: { id: string; email: string; role: string }) {
+  return { type: "user" as const, id: u.id, label: u.email, role: u.role };
+}
 
 function rethrowRedirect(err: unknown): never {
   if (
@@ -88,10 +99,40 @@ export async function loginAction(_prev: FormState, fd: FormData): Promise<FormS
     const user = rows[0];
     // Mesma mensagem para e-mail inexistente e senha errada (nao vaza contas)
     if (!user || !user.isActive || !verifyPassword(password, user.passwordHash)) {
+      const ctx = await contextFromCurrentRequest("ui");
+      await auditBestEffort({
+        action: "auth.login_failed",
+        actor: { type: "anonymous", id: null, label: email },
+        companyId: user?.companyId ?? null,
+        entityType: "user",
+        summary: "Tentativa de login inválida.",
+        detail: {
+          email,
+          reason: !user ? "user_not_found" : !user.isActive ? "inactive" : "bad_password",
+        },
+        source: "ui",
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+        requestId: ctx.requestId,
+      });
       return { error: "E-mail ou senha inválidos." };
     }
     await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
     await startSession(user);
+    const ctx = await contextFromCurrentRequest("ui");
+    await auditBestEffort({
+      action: "auth.login",
+      actor: userActor(user),
+      companyId: user.companyId,
+      entityType: "user",
+      entityId: user.id,
+      summary: `Login realizado (${user.email}).`,
+      detail: { email: user.email, role: user.role },
+      source: "ui",
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+      requestId: ctx.requestId,
+    });
     redirect(sanitizeNext(fd.get("next")));
   } catch (err) {
     rethrowRedirect(err);
@@ -100,6 +141,22 @@ export async function loginAction(_prev: FormState, fd: FormData): Promise<FormS
 }
 
 export async function logoutAction(): Promise<void> {
+  const me = await getCurrentUser().catch(() => null);
+  if (me) {
+    const ctx = await contextFromCurrentRequest("ui");
+    await auditBestEffort({
+      action: "auth.logout",
+      actor: actorFromCurrentUser(me),
+      companyId: me.companyId,
+      entityType: "user",
+      entityId: me.id,
+      summary: `Logout (${me.email}).`,
+      source: "ui",
+      ip: ctx.ip,
+      userAgent: ctx.userAgent,
+      requestId: ctx.requestId,
+    });
+  }
   const store = await cookies();
   store.delete(SESSION_COOKIE);
   redirect("/login");
@@ -113,6 +170,15 @@ export async function updateProfileAction(_prev: FormState, fd: FormData): Promi
     if (!user) return { error: "Sessão inválida. Faça login novamente." };
     const { name } = updateProfileSchema.parse({ name: fd.get("name") });
     await db.update(users).set({ name, updatedAt: new Date() }).where(eq(users.id, user.id));
+    await auditCurrentUserAction(user, {
+      action: "auth.profile_updated",
+      companyId: user.companyId,
+      entityType: "user",
+      entityId: user.id,
+      summary: "Nome do perfil atualizado.",
+      before: { name: user.name },
+      after: { name },
+    });
     revalidatePath("/profile");
     revalidatePath("/", "layout");
     redirect("/profile?updated=1");
@@ -140,6 +206,13 @@ export async function changePasswordAction(_prev: FormState, fd: FormData): Prom
       .update(users)
       .set({ passwordHash: hashPassword(new_password), updatedAt: new Date() })
       .where(eq(users.id, user.id));
+    await auditCurrentUserAction(user, {
+      action: "auth.password_changed",
+      companyId: user.companyId,
+      entityType: "user",
+      entityId: user.id,
+      summary: "Senha alterada pelo próprio usuário.",
+    });
     revalidatePath("/profile");
     redirect("/profile?password=1");
   } catch (err) {
@@ -175,12 +248,29 @@ export async function createUserAction(_prev: FormState, fd: FormData): Promise<
       .limit(1);
     if (existing[0]) return { error: "Já existe um usuário com este e-mail." };
 
-    await db.insert(users).values({
-      name: input.name,
-      email: input.email,
-      passwordHash: hashPassword(input.password),
-      role: input.role,
+    const [createdUser] = await db
+      .insert(users)
+      .values({
+        name: input.name,
+        email: input.email,
+        passwordHash: hashPassword(input.password),
+        role: input.role,
+        companyId: input.company_id ?? null,
+      })
+      .returning({ id: users.id });
+    const admin = await getCurrentUser().catch(() => null);
+    await auditCurrentUserAction(admin, {
+      action: "users.created",
       companyId: input.company_id ?? null,
+      entityType: "user",
+      entityId: createdUser?.id ?? "",
+      summary: `Usuário criado (${input.email}, ${input.role}).`,
+      after: {
+        name: input.name,
+        email: input.email,
+        role: input.role,
+        company_id: input.company_id ?? null,
+      },
     });
     revalidatePath("/settings/users");
     redirect("/settings/users?created=1");
@@ -202,6 +292,16 @@ export async function toggleUserActiveAction(fd: FormData): Promise<void> {
       .update(users)
       .set({ isActive: !target.isActive, updatedAt: new Date() })
       .where(eq(users.id, id));
+    await auditCurrentUserAction(me, {
+      action: "users.status_changed",
+      companyId: target.companyId,
+      entityType: "user",
+      entityId: target.id,
+      summary: `Usuário ${!target.isActive ? "ativado" : "desativado"} (${target.email}).`,
+      before: { is_active: target.isActive },
+      after: { is_active: !target.isActive },
+      detail: { email: target.email },
+    });
   }
   revalidatePath("/settings/users");
   redirect("/settings/users");
@@ -244,10 +344,23 @@ export async function updateUserAction(fd: FormData): Promise<void> {
       const found = await db.select({ id: companies.id }).from(companies).where(eq(companies.id, companyId)).limit(1);
       if (!found[0]) fail("Empresa selecionada não existe.");
     }
+    const [beforeUser] = await db.select().from(users).where(eq(users.id, id)).limit(1);
     await db
       .update(users)
       .set({ name, role: role as "admin" | "operator" | "viewer", companyId, updatedAt: new Date() })
       .where(eq(users.id, id));
+    if (beforeUser) {
+      await auditCurrentUserAction(me, {
+        action: "users.updated",
+        companyId,
+        entityType: "user",
+        entityId: id,
+        summary: `Usuário atualizado (${beforeUser.email}).`,
+        before: { name: beforeUser.name, role: beforeUser.role, company_id: beforeUser.companyId },
+        after: { name, role, company_id: companyId },
+        detail: { email: beforeUser.email },
+      });
+    }
   } catch (err) {
     if (err instanceof AppError) fail(err.message);
     throw err;
@@ -283,6 +396,12 @@ export async function resetUserPasswordAction(fd: FormData): Promise<void> {
     .update(users)
     .set({ passwordHash: hashPassword(password), updatedAt: new Date() })
     .where(eq(users.id, id));
+  await auditCurrentUserAction(me, {
+    action: "users.password_reset",
+    entityType: "user",
+    entityId: id,
+    summary: "Senha redefinida por um administrador.",
+  });
   revalidatePath("/settings/users");
   redirect("/settings/users?password=1");
 }

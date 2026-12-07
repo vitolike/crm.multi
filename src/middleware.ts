@@ -9,6 +9,11 @@ import { SESSION_COOKIE, verifySessionToken } from "@/lib/session-token";
 function nextWithPathname(request: NextRequest) {
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("x-pathname", request.nextUrl.pathname);
+  // Correlação de observabilidade: propaga o x-request-id do cliente ou gera
+  // um novo — rotas e server actions o leem para ligar logs/auditoria.
+  if (!requestHeaders.get("x-request-id")) {
+    requestHeaders.set("x-request-id", crypto.randomUUID());
+  }
   return NextResponse.next({ request: { headers: requestHeaders } });
 }
 
@@ -29,7 +34,9 @@ export async function middleware(request: NextRequest) {
   }
 
   if (
-    (pathname.startsWith("/settings/users") || pathname.startsWith("/admin/apps")) &&
+    (pathname.startsWith("/settings/users") ||
+      pathname.startsWith("/admin/apps") ||
+      pathname.startsWith("/admin/audit")) &&
     payload.role !== "admin"
   ) {
     return NextResponse.redirect(new URL("/dashboard", request.url));

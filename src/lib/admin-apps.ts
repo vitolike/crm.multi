@@ -7,6 +7,7 @@ import {
   type ApplicationFields,
   type ApplicationRow,
 } from "@/db/schema";
+import { recordAudit } from "./audit/store";
 import { requireRole, type CurrentUser } from "./current-user";
 import { AppError, conflict, notFound, unprocessable } from "./errors";
 import {
@@ -287,6 +288,31 @@ async function applyApplicationChange(
     );
   }
 
+  // Trilha unificada de auditoria na MESMA transação da mutação.
+  await recordAudit(
+    {
+      action:
+        action === "rollback"
+          ? "apps.rollback"
+          : action === "status_changed"
+            ? "apps.status_changed"
+            : "apps.updated",
+      actor: { type: "user", id: actor.id, label: actor.email, role: actor.role },
+      entityType: "application",
+      entityId: current.id,
+      summary: `${next.name}: ${changeSummary}`,
+      before: fieldsOf(current) as unknown as Record<string, unknown>,
+      after: next as unknown as Record<string, unknown>,
+      detail: {
+        version_number: versionNumber,
+        fields: changes.map((c) => String(c.field)),
+        source_version_id: sourceVersionId ?? null,
+      },
+      source: "ui",
+    },
+    tx,
+  );
+
   return { updated, version };
 }
 
@@ -376,6 +402,20 @@ export async function createApplication(input: ApplicationCreateInput, actor: Cu
       oldValue: null,
       newValue: next,
     });
+
+    await recordAudit(
+      {
+        action: "apps.created",
+        actor: { type: "user", id: actor.id, label: actor.email, role: actor.role },
+        entityType: "application",
+        entityId: created.id,
+        summary: `${next.name}: versão inicial criada.`,
+        after: next as unknown as Record<string, unknown>,
+        detail: { version_number: 1 },
+        source: "ui",
+      },
+      tx,
+    );
 
     return {
       application: applicationToApi(created),
