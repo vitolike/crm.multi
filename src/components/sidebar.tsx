@@ -10,6 +10,7 @@ import {
   Bot,
   BrainCircuit,
   Building2,
+  Code2,
   Database,
   Inbox,
   LayoutDashboard,
@@ -92,6 +93,7 @@ const groups: { label: string; items: NavItem[] }[] = [
     label: "Sistema",
     items: [
       { href: "/integrations", label: "Integrações", icon: Plug2 },
+      { href: "/developers", label: "API para desenvolvedores", icon: Code2 },
       { href: "/admin/apps", label: "Aplicações", icon: AppWindow, adminOnly: true },
       { href: "/settings/users", label: "Usuários", icon: UserCog, adminOnly: true },
     ],
