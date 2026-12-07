@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  Bot,
   CheckCircle2,
   ExternalLink,
   Loader2,
@@ -47,6 +48,7 @@ const CHANNEL_ICONS: Record<IntegrationChannel, typeof Mail> = {
   sms: MessageSquareText,
   whatsapp: Phone,
   telegram: Send,
+  ai: Bot,
 };
 
 const STATUS_STYLES: Record<IntegrationStatus, { pill: string; icon: typeof Plug2; action: string }> = {

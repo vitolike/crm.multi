@@ -5,7 +5,7 @@ import { handleApiError, ok, readJson } from "@/lib/api-response";
 import { cxContext, actorOf } from "@/lib/cx/http";
 import { answerWithRag, emitEvent } from "@/lib/cx/service";
 import { redactPii } from "@/lib/cx/domain";
-import { hasOpenAi, chatCompletion } from "@/lib/chat/ai";
+import { resolveAiProviderId, chatCompletion } from "@/lib/chat/ai";
 import { z } from "zod";
 
 export const runtime = "nodejs";
@@ -33,11 +33,12 @@ export async function POST(request: Request) {
     const redacted = redactPii(input.message);
     const rag = await answerWithRag(ctx.companyId, redacted, bot?.minConfidence ?? 0.12);
     let answer = rag.answer;
-    if (answer && hasOpenAi()) {
+    const aiProvider = await resolveAiProviderId(ctx.companyId);
+    if (answer && aiProvider) {
       const polished = await chatCompletion([
         { role: "system", content: bot?.systemPrompt || "Responda usando apenas o contexto fornecido, em pt-BR, com citação do artigo quando houver." },
         { role: "user", content: `Pergunta: ${redacted}\nContexto: ${answer}` },
-      ], { temperature: 0.3 });
+      ], { temperature: 0.3, companyId: ctx.companyId });
       if (polished) answer = polished;
     }
     let conv: typeof cxBotConversations.$inferSelect | undefined;
@@ -63,7 +64,7 @@ export async function POST(request: Request) {
     return ok({
       ...rag, answer, conversation_id: conv.id,
       redacted_message: redacted, handoff_required: !rag.contained,
-      ai_provider: hasOpenAi() ? "openai" : "mock",
+      ai_provider: aiProvider ?? "mock",
     });
   } catch (err) { return handleApiError(err); }
 }

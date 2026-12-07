@@ -15,7 +15,7 @@
  * Arquivo client-safe (sem imports de servidor) para catalogo/wizard.
  */
 
-export const INTEGRATION_CHANNELS = ["email", "sms", "whatsapp", "telegram"] as const;
+export const INTEGRATION_CHANNELS = ["email", "sms", "whatsapp", "telegram", "ai"] as const;
 export type IntegrationChannel = (typeof INTEGRATION_CHANNELS)[number];
 
 export const CHANNEL_LABELS: Record<IntegrationChannel, string> = {
@@ -23,6 +23,7 @@ export const CHANNEL_LABELS: Record<IntegrationChannel, string> = {
   sms: "SMS",
   whatsapp: "WhatsApp",
   telegram: "Telegram",
+  ai: "IA / LLMs",
 };
 
 /** Status de uma integração para um tenant (empresa). */
@@ -301,6 +302,160 @@ export const PROVIDERS: ProviderDefinition[] = [
     wizardSteps: [
       { id: "credentials", title: "Credenciais", description: "Token do bot do Telegram.", fields: ["botToken"] },
       { id: "review", title: "Validar e conectar", description: "Chamamos getMe para provar o token.", fields: [] },
+    ],
+  },
+  /* ---------------------------------------------------------- IA / LLMs */
+  {
+    id: "openai",
+    name: "OpenAI (ChatGPT)",
+    channel: "ai",
+    initials: "OA",
+    color: "#10a37f",
+    logoUrl: null,
+    shortDescription: "Modelos GPT da OpenAI (ChatGPT) via API oficial — chat, embeddings e geração estruturada.",
+    aliases: ["openai", "chatgpt", "gpt", "gpt-4o"],
+    docsUrl: "https://platform.openai.com/docs/api-reference",
+    consoleUrl: "https://platform.openai.com/api-keys",
+    envKeys: ["OPENAI_API_KEY"],
+    fields: [
+      {
+        key: "apiKey", label: "Chave de API", type: "password", required: true, secret: true,
+        placeholder: "sk-...",
+        help: "Crie em platform.openai.com → API keys. Fica criptografada no banco.",
+      },
+      {
+        key: "model", label: "Modelo padrão", type: "text",
+        placeholder: "gpt-4o-mini",
+        help: "Ex.: gpt-4o-mini, gpt-4.1-mini. Vazio usa gpt-4o-mini.",
+      },
+    ],
+    wizardSteps: [
+      { id: "credentials", title: "Credenciais", description: "Chave de API da OpenAI.", fields: ["apiKey"] },
+      { id: "model", title: "Modelo", description: "Modelo usado pelo bot/IA quando nenhum outro for especificado.", fields: ["model"] },
+      { id: "review", title: "Validar e conectar", description: "Listamos os modelos da conta para provar a chave.", fields: [] },
+    ],
+  },
+  {
+    id: "anthropic",
+    name: "Anthropic (Claude)",
+    channel: "ai",
+    initials: "An",
+    color: "#d97757",
+    logoUrl: null,
+    shortDescription: "Modelos Claude da Anthropic via Messages API — raciocínio longo e respostas estruturadas.",
+    aliases: ["anthropic", "claude"],
+    docsUrl: "https://docs.anthropic.com/en/api",
+    consoleUrl: "https://console.anthropic.com/settings/keys",
+    envKeys: ["ANTHROPIC_API_KEY"],
+    fields: [
+      {
+        key: "apiKey", label: "Chave de API", type: "password", required: true, secret: true,
+        placeholder: "sk-ant-...",
+        help: "Crie em console.anthropic.com → Settings → API Keys. Fica criptografada no banco.",
+      },
+      {
+        key: "model", label: "Modelo padrão", type: "text",
+        placeholder: "claude-sonnet-4-5",
+        help: "Ex.: claude-sonnet-4-5, claude-opus-4-1. Vazio usa claude-sonnet-4-5.",
+      },
+    ],
+    wizardSteps: [
+      { id: "credentials", title: "Credenciais", description: "Chave de API da Anthropic.", fields: ["apiKey"] },
+      { id: "model", title: "Modelo", description: "Modelo Claude usado pelo bot/IA.", fields: ["model"] },
+      { id: "review", title: "Validar e conectar", description: "Listamos os modelos da conta para provar a chave.", fields: [] },
+    ],
+  },
+  {
+    id: "openrouter",
+    name: "OpenRouter",
+    channel: "ai",
+    initials: "OR",
+    color: "#6467f2",
+    logoUrl: null,
+    shortDescription: "Gateway único para centenas de modelos (OpenAI, Anthropic, Google, Meta…) com uma só chave.",
+    aliases: ["openrouter", "open router", "gateway llm"],
+    docsUrl: "https://openrouter.ai/docs",
+    consoleUrl: "https://openrouter.ai/keys",
+    envKeys: ["OPENROUTER_API_KEY"],
+    fields: [
+      {
+        key: "apiKey", label: "Chave de API", type: "password", required: true, secret: true,
+        placeholder: "sk-or-...",
+        help: "Crie em openrouter.ai → Keys. Fica criptografada no banco.",
+      },
+      {
+        key: "model", label: "Modelo padrão (vendor/modelo)", type: "text",
+        placeholder: "openai/gpt-4o-mini",
+        help: "Formato vendor/modelo do catálogo do OpenRouter (ex.: anthropic/claude-sonnet-4.5, google/gemini-2.5-flash). Vazio usa openai/gpt-4o-mini.",
+      },
+    ],
+    wizardSteps: [
+      { id: "credentials", title: "Credenciais", description: "Chave de API do OpenRouter.", fields: ["apiKey"] },
+      { id: "model", title: "Modelo", description: "Modelo do catálogo roteado pelo OpenRouter.", fields: ["model"] },
+      { id: "review", title: "Validar e conectar", description: "Listamos os modelos disponíveis para provar a chave.", fields: [] },
+    ],
+  },
+  {
+    id: "xai",
+    name: "xAI (Grok)",
+    channel: "ai",
+    initials: "XA",
+    color: "#111111",
+    logoUrl: null,
+    shortDescription: "Modelos Grok da xAI via API compatível com OpenAI.",
+    aliases: ["xai", "grok"],
+    docsUrl: "https://docs.x.ai/",
+    consoleUrl: "https://console.x.ai/",
+    envKeys: ["XAI_API_KEY"],
+    fields: [
+      {
+        key: "apiKey", label: "Chave de API", type: "password", required: true, secret: true,
+        placeholder: "xai-...",
+        help: "Crie em console.x.ai → API Keys. Fica criptografada no banco.",
+      },
+      {
+        key: "model", label: "Modelo padrão", type: "text",
+        placeholder: "grok-4",
+        help: "Ex.: grok-4, grok-3-mini. Vazio usa grok-4.",
+      },
+    ],
+    wizardSteps: [
+      { id: "credentials", title: "Credenciais", description: "Chave de API da xAI.", fields: ["apiKey"] },
+      { id: "model", title: "Modelo", description: "Modelo Grok usado pelo bot/IA.", fields: ["model"] },
+      { id: "review", title: "Validar e conectar", description: "Listamos os modelos da conta para provar a chave.", fields: [] },
+    ],
+  },
+  {
+    id: "baidu-ernie",
+    name: "Baidu ERNIE (Qianfan)",
+    channel: "ai",
+    initials: "ER",
+    color: "#3164f4",
+    logoUrl: null,
+    shortDescription: "ERNIE Bot da Baidu (Qianfan) via API Wenxin — forte em chinês e bilíngue; exige API Key + Secret Key.",
+    aliases: ["baidu", "ernie", "ernie bot", "qianfan", "wenxin"],
+    docsUrl: "https://cloud.baidu.com/doc/WENXINWORKSHOP/s/cl9zb96as",
+    consoleUrl: "https://console.bce.baidu.com/qianfan/",
+    envKeys: ["BAIDU_ERNIE_API_KEY"],
+    fields: [
+      {
+        key: "apiKey", label: "API Key (client_id)", type: "password", required: true, secret: true,
+        help: "Na Baidu Cloud (Qianfan) → Application → API Key. Fica criptografada no banco.",
+      },
+      {
+        key: "secretKey", label: "Secret Key (client_secret)", type: "password", required: true, secret: true,
+        help: "Secret Key da mesma aplicação — usada para trocar o access_token. Fica criptografada no banco.",
+      },
+      {
+        key: "model", label: "Modelo padrão", type: "text",
+        placeholder: "ernie-bot-4",
+        help: "Ex.: ernie-bot-4, ernie-4.5-turbo-128k. Vazio usa ernie-bot-4. Atenção: a API da Baidu pode ter restrição regional.",
+      },
+    ],
+    wizardSteps: [
+      { id: "credentials", title: "Credenciais", description: "API Key e Secret Key da aplicação Baidu.", fields: ["apiKey", "secretKey"] },
+      { id: "model", title: "Modelo", description: "Modelo ERNIE usado pelo bot/IA.", fields: ["model"] },
+      { id: "review", title: "Validar e conectar", description: "Trocamos as credenciais por um access_token para prová-las.", fields: [] },
     ],
   },
 ];

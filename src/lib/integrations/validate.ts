@@ -124,6 +124,52 @@ export async function validateProviderCredentials(
           ? { ok: true, message: `Bot @${bot?.username ?? "?"} confirmado.` }
           : { ok: false, message: `Telegram rejeitou o token (${providerError(r.json, r.text, r.status)}).` };
       }
+      case "openai": {
+        const r = await http("https://api.openai.com/v1/models", {
+          headers: { Authorization: `Bearer ${config.apiKey}` },
+        });
+        return r.status === 200
+          ? { ok: true, message: "Chave aceita pela OpenAI." }
+          : { ok: false, message: `OpenAI rejeitou a chave (${providerError(r.json, r.text, r.status)}).` };
+      }
+      case "anthropic": {
+        const r = await http("https://api.anthropic.com/v1/models", {
+          headers: { "x-api-key": config.apiKey, "anthropic-version": "2023-06-01" },
+        });
+        return r.status === 200
+          ? { ok: true, message: "Chave aceita pela Anthropic." }
+          : { ok: false, message: `Anthropic rejeitou a chave (${providerError(r.json, r.text, r.status)}).` };
+      }
+      case "openrouter": {
+        const r = await http("https://openrouter.ai/api/v1/models", {
+          headers: { Authorization: `Bearer ${config.apiKey}` },
+        });
+        return r.status === 200
+          ? { ok: true, message: "Chave aceita pelo OpenRouter." }
+          : { ok: false, message: `OpenRouter rejeitou a chave (${providerError(r.json, r.text, r.status)}).` };
+      }
+      case "xai": {
+        const r = await http("https://api.x.ai/v1/models", {
+          headers: { Authorization: `Bearer ${config.apiKey}` },
+        });
+        return r.status === 200
+          ? { ok: true, message: "Chave aceita pela xAI." }
+          : { ok: false, message: `xAI rejeitou a chave (${providerError(r.json, r.text, r.status)}).` };
+      }
+      case "baidu-ernie": {
+        if (!config.apiKey?.trim() || !config.secretKey?.trim()) {
+          return { ok: false, message: "Informe API Key e Secret Key da Baidu." };
+        }
+        const params = new URLSearchParams({
+          grant_type: "client_credentials",
+          client_id: config.apiKey,
+          client_secret: config.secretKey,
+        });
+        const r = await http(`https://aip.baidubce.com/oauth/2.0/token?${params.toString()}`, { method: "POST" });
+        return r.status === 200 && typeof r.json?.access_token === "string"
+          ? { ok: true, message: "Credenciais aceitas pela Baidu (access_token emitido)." }
+          : { ok: false, message: `Baidu rejeitou as credenciais (${providerError(r.json, r.text, r.status)}).` };
+      }
       default:
         return { ok: false, message: "Provedor desconhecido." };
     }

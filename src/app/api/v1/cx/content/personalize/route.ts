@@ -7,7 +7,7 @@ import { emitEvent } from "@/lib/cx/service";
 import { redactPii } from "@/lib/cx/domain";
 import { notFound } from "@/lib/errors";
 import { personalizeSchema } from "@/lib/cx/validators";
-import { hasOpenAi, chatCompletion } from "@/lib/chat/ai";
+import { resolveAiProviderId, chatCompletion } from "@/lib/chat/ai";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 /**
  * POST /api/v1/cx/content/personalize {segment_id,topic,tone}
  * Gera variantes A/B SEMPRE como draft (revisão humana obrigatória).
- * Com OPENAI_API_KEY usa chat/ai.ts; sem chave, template determinístico.
+ * Com provedor de IA configurado (banco ou .env) usa chat/ai.ts; sem, template determinístico.
  */
 export async function POST(request: Request) {
   try {
@@ -27,15 +27,16 @@ export async function POST(request: Request) {
       .where(and(eq(cxSegments.id, input.segment_id), eq(cxSegments.companyId, ctx.companyId))).limit(1);
     if (!segment) throw notFound("Segmento");
     const topic = redactPii(input.topic || "novidades");
+    const aiProvider = await resolveAiProviderId(ctx.companyId);
     const variants = [];
     for (const [group, cta] of [["A", "Saiba mais"], ["B", "Começar agora"]] as const) {
       let subject = `[Draft ${group}] ${topic} para você`;
       let textBody = `Olá {{contact.first_name}}! Conteúdo personalizado (${input.tone}) sobre ${topic}.`;
-      if (hasOpenAi()) {
+      if (aiProvider) {
         const generated = await chatCompletion([
           { role: "system", content: `Você gera variantes de e-mail em pt-BR, tom ${input.tone}, curtas. Responda {"subject":"...","body":"..."}.` },
           { role: "user", content: `Variante ${group} sobre: ${topic}` },
-        ], { json: true, temperature: 0.5 });
+        ], { json: true, temperature: 0.5, companyId: ctx.companyId });
         if (generated) {
           try {
             const parsed = JSON.parse(generated) as { subject?: string; body?: string };
@@ -54,6 +55,6 @@ export async function POST(request: Request) {
       });
     }
     await emitEvent(ctx.companyId, actorOf(ctx), "content.generated", { segment_id: input.segment_id, variants: variants.length });
-    return ok({ variants, requires_approval: true, ai_provider: hasOpenAi() ? "openai" : "mock" }, 201);
+    return ok({ variants, requires_approval: true, ai_provider: aiProvider ?? "mock" }, 201);
   } catch (err) { return handleApiError(err); }
 }

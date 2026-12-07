@@ -60,6 +60,16 @@ export function envConfigured(provider: ProviderDefinition): boolean {
       return Boolean(env("WHATSAPP_ACCESS_TOKEN") && env("WHATSAPP_PHONE_NUMBER_ID"));
     case "telegram-bot":
       return Boolean(env("TELEGRAM_BOT_TOKEN"));
+    case "openai":
+      return Boolean(env("OPENAI_API_KEY"));
+    case "anthropic":
+      return Boolean(env("ANTHROPIC_API_KEY"));
+    case "openrouter":
+      return Boolean(env("OPENROUTER_API_KEY"));
+    case "xai":
+      return Boolean(env("XAI_API_KEY"));
+    case "baidu-ernie":
+      return Boolean(env("BAIDU_ERNIE_API_KEY") && env("BAIDU_ERNIE_SECRET_KEY"));
     default:
       return false;
   }
@@ -281,6 +291,20 @@ export function envSenderConfig(providerId: string): Record<string, string> {
       };
     case "telegram-bot":
       return { botToken: env("TELEGRAM_BOT_TOKEN") };
+    case "openai":
+      return { apiKey: env("OPENAI_API_KEY"), model: env("OPENAI_MODEL") || "gpt-4o-mini" };
+    case "anthropic":
+      return { apiKey: env("ANTHROPIC_API_KEY"), model: env("ANTHROPIC_MODEL") || "claude-sonnet-4-5" };
+    case "openrouter":
+      return { apiKey: env("OPENROUTER_API_KEY"), model: env("OPENROUTER_MODEL") || "openai/gpt-4o-mini" };
+    case "xai":
+      return { apiKey: env("XAI_API_KEY"), model: env("XAI_MODEL") || "grok-4" };
+    case "baidu-ernie":
+      return {
+        apiKey: env("BAIDU_ERNIE_API_KEY"),
+        secretKey: env("BAIDU_ERNIE_SECRET_KEY"),
+        model: env("BAIDU_ERNIE_MODEL") || "ernie-bot-4",
+      };
     default:
       return {};
   }
@@ -289,7 +313,7 @@ export function envSenderConfig(providerId: string): Record<string, string> {
 /** Status por canal (empresa primeiro, .env como fallback) para os badges de campanha. */
 export async function getChannelStatusesForCompany(companyId: string | null) {
   const senders = await resolveSenders(companyId).catch(() => [] as ResolvedSender[]);
-  const channels: IntegrationChannel[] = ["email", "sms", "whatsapp", "telegram"];
+  const channels: Array<Exclude<IntegrationChannel, "ai">> = ["email", "sms", "whatsapp", "telegram"];
   return channels.map((channel) => {
     const sender = senders.find((s) => s.channel === channel);
     return {

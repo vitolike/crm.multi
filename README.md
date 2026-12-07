@@ -154,6 +154,13 @@ Tela **Integrações** (`/integrations`): catálogo orientado a dados dos proved
 | Twilio | SMS | `GET /Accounts/{sid}` |
 | WhatsApp Meta | WhatsApp | `GET /{phone-number-id}` na Graph API |
 | Telegram Bot | Telegram | `getMe` |
+| OpenAI (ChatGPT) | IA | `GET /v1/models` com a chave |
+| Anthropic (Claude) | IA | `GET /v1/models` (`x-api-key`) |
+| OpenRouter | IA | `GET /api/v1/models` (gateway multi-modelo, formato `vendor/modelo`) |
+| xAI (Grok) | IA | `GET /v1/models` |
+| Baidu ERNIE (Qianfan) | IA | Troca API Key + Secret Key por `access_token` OAuth |
+
+**IA/LLMs (canal `ai`):** os 5 provedores alimentam o SDR/AI Steps do chat e o bot/personalização do CX (`src/lib/chat/ai.ts` → `ai-providers.ts`). Resolução por empresa: conexão conectada no wizard (primeira na ordem do catálogo) > `.env` (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `XAI_API_KEY`, `BAIDU_ERNIE_API_KEY`+`BAIDU_ERNIE_SECRET_KEY`, modelos via `*_MODEL`, override `AI_PROVIDER=openai|chatgpt|anthropic|claude|openrouter|xai|grok|baidu-ernie|ernie`). Sem credencial, os fallbacks determinísticos atuais seguem valendo. ERNIE pode ter restrição regional na Baidu.
 
 Fluxo: card → wizard (`/integrations/[provider]`) por etapas (credenciais → remetente → revisar), com **Salvar rascunho** (status *Em configuração*) ou **Testar e conectar** (valida ao vivo; sucesso = *Conectada*, falha = *Erro* com a mensagem do provedor). Vários provedores por canal podem coexistir; nas campanhas vale a ordem do registry, com **fallback automático apenas em erro transitório** (timeout/rede, 429, 5xx) — erro de conteúdo falha sem tentar o próximo. Sem provedor conectado (nem no banco, nem via `.env` legado), o canal roda **simulado**. Segredo em branco no wizard = manter o salvo; desconectar apaga a conexão.
 

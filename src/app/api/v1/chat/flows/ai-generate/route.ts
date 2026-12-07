@@ -23,6 +23,7 @@ export async function POST(request: Request) {
       business: input.business,
       goal: input.goal,
       channel: input.channel,
+      companyId,
     });
 
     const saveName = typeof body.save_name === "string" && body.save_name.trim() ? body.save_name.trim() : "";

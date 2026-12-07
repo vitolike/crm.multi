@@ -1,5 +1,6 @@
 import type { FlowDefinition, FlowNode } from "@/db/schema";
 import { normalizePhoneE164 } from "@/lib/campaign-providers";
+import { callAiProvider, envAiConfig, resolveAiConfig, type AiProviderId } from "./ai-providers";
 import { knowledgeAppendix } from "./knowledge";
 
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
@@ -12,43 +13,39 @@ export interface CapturedLead {
   intent?: string;
 }
 
-function openAiKey(): string {
-  return process.env.OPENAI_API_KEY?.trim() || "";
-}
+/**
+ * Provedores de IA (canal "ai" do catálogo): OpenAI, Anthropic, OpenRouter,
+ * xAI e Baidu ERNIE. Resolução: conexão da empresa (banco) > .env
+ * (AI_PROVIDER força o provedor). Ver ai-providers.ts.
+ */
 
+/** Compat: true se algum provedor está configurado via .env (qualquer um dos 5). */
 export function hasOpenAi(): boolean {
-  return Boolean(openAiKey());
+  return Boolean(envAiConfig());
 }
 
-/** Chamada única ao Chat Completions. Retorna null sem chave/em erro (fallback). */
+/** True se a empresa tem provedor de IA utilizável (banco ou .env). */
+export async function hasAiForCompany(companyId?: string | null): Promise<boolean> {
+  return Boolean(await resolveAiConfig(companyId ?? null));
+}
+
+/** ID do provedor efetivo (empresa > .env) ou null se nenhum configurado. */
+export async function resolveAiProviderId(companyId?: string | null): Promise<AiProviderId | null> {
+  const cfg = await resolveAiConfig(companyId ?? null);
+  return cfg?.providerId ?? null;
+}
+
+/**
+ * Chamada única de chat ao provedor resolvido. Retorna null sem
+ * configuração/em erro (fallback determinístico do chamador).
+ */
 export async function chatCompletion(
   messages: Array<{ role: string; content: string }>,
-  opts: { json?: boolean; temperature?: number } = {},
+  opts: { json?: boolean; temperature?: number; companyId?: string | null } = {},
 ): Promise<string | null> {
-  const key = openAiKey();
-  if (!key) return null;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 30_000);
-  try {
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-      body: JSON.stringify({
-        model: process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini",
-        messages,
-        temperature: opts.temperature ?? 0.4,
-        ...(opts.json ? { response_format: { type: "json_object" } } : {}),
-      }),
-      signal: ctrl.signal,
-    });
-    if (!res.ok) return null;
-    const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-    return json.choices?.[0]?.message?.content?.trim() || null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
+  const config = await resolveAiConfig(opts.companyId ?? null);
+  if (!config) return null;
+  return callAiProvider(config, messages, opts);
 }
 
 /** Extrai e-mail/telefone/nome/intenção de um texto livre. */
@@ -101,7 +98,7 @@ export async function sdrReply(input: {
       content: h.content,
     })),
     { role: "user", content: input.userText },
-  ]);
+  ], { companyId: input.companyId });
 
   if (llm) return { reply: llm, captured };
 
@@ -141,7 +138,7 @@ export async function aiStepReply(input: {
         (appendix ? `\n\nConhecimento:\n${appendix}` : ""),
     },
     { role: "user", content: input.userText || "(início do passo)" },
-  ]);
+  ], { companyId: input.companyId });
 
   const reply = llm || input.fallbackText?.trim() || "Entendi! Como posso ajudar?";
   const captured: Record<string, unknown> = {};
@@ -159,7 +156,7 @@ export async function aiStepReply(input: {
         },
         { role: "user", content: input.userText },
       ],
-      { json: true, temperature: 0 },
+      { json: true, temperature: 0, companyId: input.companyId },
     );
     if (jsonOut) {
       try {
@@ -296,6 +293,7 @@ export async function generateFlow(input: {
   business: string;
   goal: string;
   channel: string;
+  companyId?: string | null;
 }): Promise<{ definition: FlowDefinition; source: "ai" | "template" }> {
   const system = [
     "Você gera fluxos de conversa (chatbot) em JSON estrito.",
@@ -320,7 +318,7 @@ export async function generateFlow(input: {
       { role: "system", content: system },
       { role: "user", content: user },
     ],
-    { json: true, temperature: 0.3 },
+    { json: true, temperature: 0.3, companyId: input.companyId ?? null },
   );
 
   if (out) {

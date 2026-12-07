@@ -568,6 +568,7 @@ export async function processCampaignBatch(campaignId: string, limit = 200): Pro
   const senders: ResolvedSender[] = await resolveSenders(campaign.companyId).catch(() => []);
   const sendersByChannel = new Map<CampaignChannel, ResolvedSender[]>();
   for (const s of senders) {
+    if (s.channel === "ai") continue; // canal IA não envia campanhas
     const list = sendersByChannel.get(s.channel) ?? [];
     list.push(s);
     sendersByChannel.set(s.channel, list);
