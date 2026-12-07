@@ -15,7 +15,7 @@
  * Arquivo client-safe (sem imports de servidor) para catalogo/wizard.
  */
 
-export const INTEGRATION_CHANNELS = ["email", "sms", "whatsapp", "telegram", "ai"] as const;
+export const INTEGRATION_CHANNELS = ["email", "sms", "whatsapp", "telegram", "ai", "social", "automation"] as const;
 export type IntegrationChannel = (typeof INTEGRATION_CHANNELS)[number];
 
 export const CHANNEL_LABELS: Record<IntegrationChannel, string> = {
@@ -24,6 +24,8 @@ export const CHANNEL_LABELS: Record<IntegrationChannel, string> = {
   whatsapp: "WhatsApp",
   telegram: "Telegram",
   ai: "IA / LLMs",
+  social: "Redes sociais",
+  automation: "Automação",
 };
 
 /** Status de uma integração para um tenant (empresa). */
@@ -80,6 +82,12 @@ const SES_REGIONS = [
   "us-east-1", "us-east-2", "us-west-1", "us-west-2",
   "eu-west-1", "eu-central-1", "sa-east-1", "ap-southeast-2",
 ].map((r) => ({ value: r, label: r }));
+
+const META_API_VERSIONS = [
+  { value: "v21.0", label: "v21.0" },
+  { value: "v22.0", label: "v22.0" },
+  { value: "v20.0", label: "v20.0" },
+];
 
 export const PROVIDERS: ProviderDefinition[] = [
   {
@@ -456,6 +464,208 @@ export const PROVIDERS: ProviderDefinition[] = [
       { id: "credentials", title: "Credenciais", description: "API Key e Secret Key da aplicação Baidu.", fields: ["apiKey", "secretKey"] },
       { id: "model", title: "Modelo", description: "Modelo ERNIE usado pelo bot/IA.", fields: ["model"] },
       { id: "review", title: "Validar e conectar", description: "Trocamos as credenciais por um access_token para prová-las.", fields: [] },
+    ],
+  },
+  /* ------------------------------------------------------ Redes sociais */
+  {
+    id: "facebook",
+    name: "Facebook (Meta)",
+    channel: "social",
+    initials: "Fb",
+    color: "#1877f2",
+    logoUrl: null,
+    shortDescription: "Página do Facebook via Graph API da Meta: publicações, engajamento e Lead Ads para o CRM.",
+    aliases: ["facebook", "meta", "fb", "fanpage", "página facebook"],
+    docsUrl: "https://developers.facebook.com/docs/graph-api",
+    consoleUrl: "https://developers.facebook.com/apps/",
+    envKeys: ["FACEBOOK_ACCESS_TOKEN"],
+    fields: [
+      {
+        key: "accessToken", label: "Token de acesso", type: "password", required: true, secret: true,
+        help: "Token de longa duração do app Meta com pages_manage_posts/pages_read_engagement (e leads_pcp para Lead Ads). Fica criptografado no banco.",
+      },
+      {
+        key: "pageId", label: "ID da Página", type: "text", required: true, placeholder: "123456789012345",
+        help: "ID numérico da Página do Facebook (não o @). É a página cujas publicações e leads serão sincronizados.",
+      },
+      { key: "apiVersion", label: "Versão da API", type: "select", options: META_API_VERSIONS },
+    ],
+    wizardSteps: [
+      { id: "credentials", title: "Acesso Meta", description: "Token do app com acesso à Página.", fields: ["accessToken"] },
+      { id: "page", title: "Página", description: "Página do Facebook conectada.", fields: ["pageId", "apiVersion"] },
+      { id: "review", title: "Validar e conectar", description: "Consultamos a Página na Graph API para provar o token.", fields: [] },
+    ],
+  },
+  {
+    id: "instagram",
+    name: "Instagram (Meta)",
+    channel: "social",
+    initials: "Ig",
+    color: "#e1306c",
+    logoUrl: null,
+    shortDescription: "Conta Business/Creator do Instagram via Graph API da Meta: publicações, menções e mensagens.",
+    aliases: ["instagram", "insta", "ig", "meta"],
+    docsUrl: "https://developers.facebook.com/docs/instagram-api",
+    consoleUrl: "https://developers.facebook.com/apps/",
+    envKeys: ["INSTAGRAM_ACCESS_TOKEN"],
+    fields: [
+      {
+        key: "accessToken", label: "Token de acesso", type: "password", required: true, secret: true,
+        help: "Token de longa duração com instagram_basic/instagram_manage_insights (conta Business/Creator vinculada à Página). Fica criptografado no banco.",
+      },
+      {
+        key: "accountId", label: "ID da conta do Instagram", type: "text", required: true, placeholder: "17841400008460056",
+        help: "ID numérico da conta do Instagram (ig-user-id), obtido no app Meta → Instagram → Contas do Instagram.",
+      },
+      { key: "apiVersion", label: "Versão da API", type: "select", options: META_API_VERSIONS },
+    ],
+    wizardSteps: [
+      { id: "credentials", title: "Acesso Meta", description: "Token do app com acesso à conta do Instagram.", fields: ["accessToken"] },
+      { id: "account", title: "Conta", description: "Conta do Instagram conectada.", fields: ["accountId", "apiVersion"] },
+      { id: "review", title: "Validar e conectar", description: "Consultamos a conta na Graph API para provar o token.", fields: [] },
+    ],
+  },
+  {
+    id: "snapchat",
+    name: "Snapchat",
+    channel: "social",
+    initials: "Sn",
+    color: "#d9a400",
+    logoUrl: null,
+    shortDescription: "Snapchat Marketing API: conta de anúncios, campanhas e públicos da empresa.",
+    aliases: ["snapchat", "snap", "snap ads"],
+    docsUrl: "https://marketingapi.snapchat.com/docs/",
+    consoleUrl: "https://ads-manager.snapchat.com/",
+    envKeys: ["SNAPCHAT_ACCESS_TOKEN"],
+    fields: [
+      {
+        key: "accessToken", label: "Token de acesso (OAuth)", type: "password", required: true, secret: true,
+        help: "Token OAuth da Marketing API (app em developers.snapchat.com), com escopo de leitura da conta. Fica criptografado no banco.",
+      },
+      {
+        key: "adAccountId", label: "ID da conta de anúncios", type: "text",
+        placeholder: "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+        help: "Opcional — ID da ad account usada nas campanhas. Sem ele, validamos só a identidade da conta Snap.",
+      },
+    ],
+    wizardSteps: [
+      { id: "credentials", title: "Credenciais", description: "Token OAuth da Snapchat Marketing API.", fields: ["accessToken"] },
+      { id: "account", title: "Conta de anúncios", description: "Ad account (opcional).", fields: ["adAccountId"] },
+      { id: "review", title: "Validar e conectar", description: "Consultamos a conta na Marketing API para provar o token.", fields: [] },
+    ],
+  },
+  {
+    id: "tiktok",
+    name: "TikTok",
+    channel: "social",
+    initials: "Tk",
+    color: "#111111",
+    logoUrl: null,
+    shortDescription: "TikTok via Login Kit/Content Posting API: perfil conectado e publicações da empresa.",
+    aliases: ["tiktok", "tik tok"],
+    docsUrl: "https://developers.tiktok.com/doc/overview",
+    consoleUrl: "https://developers.tiktok.com/",
+    envKeys: ["TIKTOK_ACCESS_TOKEN"],
+    fields: [
+      {
+        key: "accessToken", label: "Token de acesso (OAuth)", type: "password", required: true, secret: true,
+        help: "Token do app TikTok for Developers (Login Kit), obtido no fluxo OAuth com escopo video.publish para publicar. Fica criptografado no banco.",
+      },
+      {
+        key: "openId", label: "Open ID do perfil", type: "text",
+        help: "Opcional — open_id retornado pelo Login Kit. Se informado, a validação confere que o token pertence a esse perfil.",
+      },
+    ],
+    wizardSteps: [
+      { id: "credentials", title: "Credenciais", description: "Token OAuth do app TikTok.", fields: ["accessToken"] },
+      { id: "profile", title: "Perfil", description: "Open ID (opcional).", fields: ["openId"] },
+      { id: "review", title: "Validar e conectar", description: "Consultamos o perfil do usuário para provar o token.", fields: [] },
+    ],
+  },
+  {
+    id: "twitter-x",
+    name: "X (Twitter)",
+    channel: "social",
+    initials: "X",
+    color: "#111111",
+    logoUrl: null,
+    shortDescription: "API v2 do X: leitura de menções/perfil da marca e publicações pela conta conectada.",
+    aliases: ["twitter", "x", "twitter x"],
+    docsUrl: "https://developer.x.com/en/docs",
+    consoleUrl: "https://console.x.com/",
+    envKeys: ["TWITTER_BEARER_TOKEN"],
+    fields: [
+      {
+        key: "bearerToken", label: "Bearer Token", type: "password", required: true, secret: true,
+        help: "Bearer Token do app no portal do desenvolvedor do X (Project/App → Keys and tokens). Serve para leitura/validação. Fica criptografado no banco.",
+      },
+      {
+        key: "userAccessToken", label: "Token de usuário p/ publicar (OAuth2)", type: "password", secret: true,
+        help: "Access Token OAuth2 com escopo tweet.write (offline.access) da conta que publica — o Bearer de app sozinho não posta (403). Obrigatório só para publicar via API. Fica criptografado no banco.",
+      },
+      {
+        key: "username", label: "@ da conta", type: "text", placeholder: "suaempresa",
+        help: "Opcional — @ a validar/monitorar (sem o @). Se informado, a validação busca esse perfil pela API v2.",
+      },
+    ],
+    wizardSteps: [
+      { id: "credentials", title: "Credenciais", description: "Bearer Token do app no X.", fields: ["bearerToken"] },
+      { id: "posting", title: "Publicação", description: "Token de usuário OAuth2 para postar (opcional).", fields: ["userAccessToken"] },
+      { id: "profile", title: "Conta", description: "@ da conta (opcional).", fields: ["username"] },
+      { id: "review", title: "Validar e conectar", description: "Consultamos a API v2 para provar o token.", fields: [] },
+    ],
+  },
+  /* ---------------------------------------------------------- Automação */
+  {
+    id: "zapier",
+    name: "Zapier",
+    channel: "automation",
+    initials: "Za",
+    color: "#ff4a00",
+    logoUrl: null,
+    shortDescription: "Envia eventos do CRM para um Zap via Catch Hook: leads, campanhas e milhares de apps.",
+    aliases: ["zapier", "zappier", "zap", "webhook zapier"],
+    docsUrl: "https://platform.zapier.com/docs/webhooks",
+    consoleUrl: "https://zapier.com/app/zaps",
+    envKeys: ["ZAPIER_WEBHOOK_URL"],
+    fields: [
+      {
+        key: "webhookUrl", label: "URL do Catch Hook", type: "password", required: true, secret: true,
+        placeholder: "https://hooks.zapier.com/hooks/catch/.../.../",
+        help: "No Zapier: crie um Zap com o gatilho Webhooks by Zapier → Catch Hook e cole a URL gerada. Fica criptografada no banco.",
+      },
+    ],
+    wizardSteps: [
+      { id: "credentials", title: "Credenciais", description: "URL do Catch Hook do Zap.", fields: ["webhookUrl"] },
+      { id: "review", title: "Validar e conectar", description: "Enviamos um evento de teste ao Catch Hook para provar a URL.", fields: [] },
+    ],
+  },
+  {
+    id: "n8n",
+    name: "n8n",
+    channel: "automation",
+    initials: "n8",
+    color: "#ea4b71",
+    logoUrl: null,
+    shortDescription: "Envia eventos do CRM para um workflow n8n via Webhook (instância própria ou Cloud).",
+    aliases: ["n8n", "n8", "webhook n8n"],
+    docsUrl: "https://docs.n8n.io/",
+    envKeys: ["N8N_WEBHOOK_URL"],
+    fields: [
+      {
+        key: "webhookUrl", label: "URL do Webhook", type: "password", required: true, secret: true,
+        placeholder: "https://sua-instance.example.com/webhook/crm-eventos",
+        help: "No n8n: adicione o nó Webhook (POST) ao workflow, ative-o e cole a URL de produção/teste. Fica criptografada no banco.",
+      },
+      {
+        key: "authToken", label: "Token de autenticação (opcional)", type: "password", secret: true,
+        help: "Se o nó Webhook exige autenticação (Header Auth/Bearer), informe o valor; enviamos como Authorization: Bearer.",
+      },
+    ],
+    wizardSteps: [
+      { id: "credentials", title: "Credenciais", description: "URL do Webhook do workflow.", fields: ["webhookUrl"] },
+      { id: "auth", title: "Autenticação", description: "Token do Header Auth, se o workflow exigir (opcional).", fields: ["authToken"] },
+      { id: "review", title: "Validar e conectar", description: "Enviamos um evento de teste ao workflow para provar a URL.", fields: [] },
     ],
   },
 ];

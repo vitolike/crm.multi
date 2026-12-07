@@ -16,6 +16,7 @@ import {
 } from "@/db/schema";
 import { conflict, notFound, unprocessable } from "./errors";
 import { isTransientError, sendCampaignMessage } from "./campaign-providers";
+import { dispatchCampaignSentEvent } from "./integrations/automation-events";
 import { resolveSenders, type ResolvedSender } from "./integrations/connections";
 import type {
   CampaignCreateInput,
@@ -568,7 +569,7 @@ export async function processCampaignBatch(campaignId: string, limit = 200): Pro
   const senders: ResolvedSender[] = await resolveSenders(campaign.companyId).catch(() => []);
   const sendersByChannel = new Map<CampaignChannel, ResolvedSender[]>();
   for (const s of senders) {
-    if (s.channel === "ai") continue; // canal IA não envia campanhas
+    if (s.channel === "ai" || s.channel === "social" || s.channel === "automation") continue; // IA/social/automação não enviam campanhas
     const list = sendersByChannel.get(s.channel) ?? [];
     list.push(s);
     sendersByChannel.set(s.channel, list);
@@ -641,10 +642,17 @@ export async function processCampaignBatch(campaignId: string, limit = 200): Pro
   if (remaining === 0) {
     const stats = await getCampaignStats(campaignId);
     finalStatus = stats.sent + stats.simulated === 0 && stats.failed > 0 ? "failed" : "completed";
-    await db
+    const [finished] = await db
       .update(campaigns)
       .set({ status: finalStatus, finishedAt: new Date(), updatedAt: new Date() })
-      .where(and(eq(campaigns.id, campaignId), eq(campaigns.status, "sending")));
+      .where(and(eq(campaigns.id, campaignId), eq(campaigns.status, "sending")))
+      .returning();
+    // campaign.sent p/ Zapier/n8n: só na transição p/ completed e uma única
+    // vez (finished só vem quando ESTE lote fez o update sending->completed).
+    // Best-effort (nunca lança) — campanha "failed" não dispara.
+    if (finished && finalStatus === "completed") {
+      await dispatchCampaignSentEvent(finished, stats);
+    }
   }
 
   return { campaignId, processed, sent, simulated, failed, remaining, status: finalStatus };

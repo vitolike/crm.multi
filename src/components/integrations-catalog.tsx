@@ -15,7 +15,9 @@ import {
   Plug2,
   Search,
   Send,
+  Share2,
   SlidersHorizontal,
+  Workflow,
   XCircle,
 } from "lucide-react";
 import {
@@ -49,6 +51,8 @@ const CHANNEL_ICONS: Record<IntegrationChannel, typeof Mail> = {
   whatsapp: Phone,
   telegram: Send,
   ai: Bot,
+  social: Share2,
+  automation: Workflow,
 };
 
 const STATUS_STYLES: Record<IntegrationStatus, { pill: string; icon: typeof Plug2; action: string }> = {

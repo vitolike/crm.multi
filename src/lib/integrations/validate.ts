@@ -170,6 +170,122 @@ export async function validateProviderCredentials(
           ? { ok: true, message: "Credenciais aceitas pela Baidu (access_token emitido)." }
           : { ok: false, message: `Baidu rejeitou as credenciais (${providerError(r.json, r.text, r.status)}).` };
       }
+      case "facebook": {
+        const version = config.apiVersion || "v21.0";
+        const r = await http(
+          `https://graph.facebook.com/${version}/${encodeURIComponent(config.pageId)}?fields=name,id`,
+          { headers: { Authorization: `Bearer ${config.accessToken}` } },
+        );
+        if (r.status !== 200) {
+          return { ok: false, message: `Meta rejeitou o token/página (${providerError(r.json, r.text, r.status)}).` };
+        }
+        const name = typeof r.json?.name === "string" && r.json.name ? ` "${r.json.name}"` : "";
+        return { ok: true, message: `Token aceito pela Meta — Página${name} confirmada.` };
+      }
+      case "instagram": {
+        const version = config.apiVersion || "v21.0";
+        const r = await http(
+          `https://graph.facebook.com/${version}/${encodeURIComponent(config.accountId)}?fields=id,username`,
+          { headers: { Authorization: `Bearer ${config.accessToken}` } },
+        );
+        if (r.status !== 200) {
+          return { ok: false, message: `Meta rejeitou o token/conta (${providerError(r.json, r.text, r.status)}).` };
+        }
+        const username = typeof r.json?.username === "string" && r.json.username ? ` @${r.json.username}` : "";
+        return { ok: true, message: `Token aceito pela Meta — conta do Instagram${username} confirmada.` };
+      }
+      case "snapchat": {
+        const r = await http("https://adsapi.snapchat.com/v1/me", {
+          headers: { Authorization: `Bearer ${config.accessToken}` },
+        });
+        return r.status === 200
+          ? { ok: true, message: "Token aceito pelo Snapchat (conta confirmada na Marketing API)." }
+          : { ok: false, message: `Snapchat rejeitou o token (${providerError(r.json, r.text, r.status)}).` };
+      }
+      case "tiktok": {
+        const r = await http("https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name", {
+          headers: { Authorization: `Bearer ${config.accessToken}` },
+        });
+        const user = (r.json?.data as { user?: { open_id?: string; display_name?: string } } | undefined)?.user;
+        if (r.status !== 200 || !user) {
+          return { ok: false, message: `TikTok rejeitou o token (${providerError(r.json, r.text, r.status)}).` };
+        }
+        if (config.openId?.trim() && user.open_id && config.openId.trim() !== user.open_id) {
+          return { ok: false, message: "TikTok aceitou o token, mas o Open ID informado pertence a outro perfil." };
+        }
+        const name = user.display_name ? ` (${user.display_name})` : "";
+        return { ok: true, message: `Token aceito pelo TikTok — perfil${name} confirmado.` };
+      }
+      case "twitter-x": {
+        // Token de usuário (publicação): /users/me com contexto de usuário prova-o diretamente.
+        if (config.userAccessToken?.trim()) {
+          const r = await http("https://api.twitter.com/2/users/me", {
+            headers: { Authorization: `Bearer ${config.userAccessToken.trim()}` },
+          });
+          if (r.status !== 200) {
+            return { ok: false, message: `X rejeitou o token de usuário p/ publicar (${providerError(r.json, r.text, r.status)}). Confira o escopo tweet.write.` };
+          }
+          const data = r.json?.data as { username?: string } | undefined;
+          return { ok: true, message: `Token de usuário aceito pelo X${data?.username ? ` (@${data.username})` : ""} — publicação liberada.` };
+        }
+        const username = config.username?.trim().replace(/^@/, "");
+        if (username) {
+          const r = await http(`https://api.twitter.com/2/users/by/username/${encodeURIComponent(username)}`, {
+            headers: { Authorization: `Bearer ${config.bearerToken}` },
+          });
+          if (r.status !== 200) {
+            return { ok: false, message: `X rejeitou o token ou o @ informado (${providerError(r.json, r.text, r.status)}).` };
+          }
+          const data = r.json?.data as { name?: string; username?: string } | undefined;
+          const label = data?.name ? ` "${data.name}"` : data?.username ? ` @${data.username}` : "";
+          return { ok: true, message: `Bearer Token aceito pelo X — conta${label} confirmada.` };
+        }
+        const r = await http("https://api.twitter.com/2/users/me", {
+          headers: { Authorization: `Bearer ${config.bearerToken}` },
+        });
+        if (r.status === 200) {
+          const data = r.json?.data as { username?: string } | undefined;
+          return { ok: true, message: `Bearer Token aceito pelo X${data?.username ? ` (@${data.username})` : ""}.` };
+        }
+        // Bearer só-de-app é válido mas não tem contexto de usuário (403 em /users/me);
+        // 401 é token inválido. Com @ informado, quem confirma é a consulta ao perfil.
+        if (r.status === 403) {
+          return { ok: true, message: "X aceitou o Bearer Token (403 sem contexto de usuário em /users/me) — informe o @ da conta para validar o perfil." };
+        }
+        return { ok: false, message: `X rejeitou o Bearer Token (${providerError(r.json, r.text, r.status)}).` };
+      }
+      case "zapier":
+      case "n8n": {
+        const label = providerId === "zapier" ? "Zapier" : "n8n";
+        let url: URL;
+        try {
+          url = new URL(config.webhookUrl ?? "");
+        } catch {
+          return { ok: false, message: `Informe uma URL de Webhook válida para o ${label}.` };
+        }
+        if (url.protocol !== "https:" && url.protocol !== "http:") {
+          return { ok: false, message: `A URL do ${label} precisa ser http(s).` };
+        }
+        const r = await http(config.webhookUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(providerId === "n8n" && config.authToken?.trim()
+              ? { Authorization: `Bearer ${config.authToken.trim()}` }
+              : {}),
+          },
+          body: JSON.stringify({
+            source: "crm-multi",
+            provider: providerId,
+            event: "integration.test",
+            test: true,
+            timestamp: new Date().toISOString(),
+          }),
+        });
+        return r.status >= 200 && r.status < 300
+          ? { ok: true, message: `Evento de teste aceito pelo ${label} (HTTP ${r.status}).` }
+          : { ok: false, message: `${label} rejeitou o evento de teste (${providerError(r.json, r.text, r.status)}). Confira se o fluxo está ativo e a URL está correta.` };
+      }
       default:
         return { ok: false, message: "Provedor desconhecido." };
     }

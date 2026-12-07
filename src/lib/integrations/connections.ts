@@ -70,6 +70,20 @@ export function envConfigured(provider: ProviderDefinition): boolean {
       return Boolean(env("XAI_API_KEY"));
     case "baidu-ernie":
       return Boolean(env("BAIDU_ERNIE_API_KEY") && env("BAIDU_ERNIE_SECRET_KEY"));
+    case "facebook":
+      return Boolean(env("FACEBOOK_ACCESS_TOKEN") && env("FACEBOOK_PAGE_ID"));
+    case "instagram":
+      return Boolean((env("INSTAGRAM_ACCESS_TOKEN") || env("META_INSTAGRAM_ACCESS_TOKEN")) && env("INSTAGRAM_ACCOUNT_ID"));
+    case "snapchat":
+      return Boolean(env("SNAPCHAT_ACCESS_TOKEN"));
+    case "tiktok":
+      return Boolean(env("TIKTOK_ACCESS_TOKEN"));
+    case "twitter-x":
+      return Boolean(env("TWITTER_BEARER_TOKEN") || env("X_BEARER_TOKEN"));
+    case "zapier":
+      return Boolean(env("ZAPIER_WEBHOOK_URL"));
+    case "n8n":
+      return Boolean(env("N8N_WEBHOOK_URL"));
     default:
       return false;
   }
@@ -305,6 +319,41 @@ export function envSenderConfig(providerId: string): Record<string, string> {
         secretKey: env("BAIDU_ERNIE_SECRET_KEY"),
         model: env("BAIDU_ERNIE_MODEL") || "ernie-bot-4",
       };
+    case "facebook":
+      return {
+        accessToken: env("FACEBOOK_ACCESS_TOKEN"),
+        pageId: env("FACEBOOK_PAGE_ID"),
+        apiVersion: env("FACEBOOK_API_VERSION") || env("META_API_VERSION") || "v21.0",
+      };
+    case "instagram":
+      return {
+        accessToken: env("INSTAGRAM_ACCESS_TOKEN") || env("META_INSTAGRAM_ACCESS_TOKEN"),
+        accountId: env("INSTAGRAM_ACCOUNT_ID"),
+        apiVersion: env("INSTAGRAM_API_VERSION") || env("META_API_VERSION") || "v21.0",
+      };
+    case "snapchat":
+      return {
+        accessToken: env("SNAPCHAT_ACCESS_TOKEN"),
+        adAccountId: env("SNAPCHAT_AD_ACCOUNT_ID"),
+      };
+    case "tiktok":
+      return {
+        accessToken: env("TIKTOK_ACCESS_TOKEN"),
+        openId: env("TIKTOK_OPEN_ID"),
+      };
+    case "twitter-x":
+      return {
+        bearerToken: env("TWITTER_BEARER_TOKEN") || env("X_BEARER_TOKEN"),
+        userAccessToken: env("TWITTER_USER_ACCESS_TOKEN") || env("X_USER_ACCESS_TOKEN"),
+        username: env("TWITTER_USERNAME") || env("X_USERNAME"),
+      };
+    case "zapier":
+      return { webhookUrl: env("ZAPIER_WEBHOOK_URL") };
+    case "n8n":
+      return {
+        webhookUrl: env("N8N_WEBHOOK_URL"),
+        authToken: env("N8N_AUTH_TOKEN") || env("N8N_WEBHOOK_TOKEN"),
+      };
     default:
       return {};
   }
@@ -313,7 +362,8 @@ export function envSenderConfig(providerId: string): Record<string, string> {
 /** Status por canal (empresa primeiro, .env como fallback) para os badges de campanha. */
 export async function getChannelStatusesForCompany(companyId: string | null) {
   const senders = await resolveSenders(companyId).catch(() => [] as ResolvedSender[]);
-  const channels: Array<Exclude<IntegrationChannel, "ai">> = ["email", "sms", "whatsapp", "telegram"];
+  // Somente os canais de campanha (social/automation/ai não enviam campanha).
+  const channels = ["email", "sms", "whatsapp", "telegram"] as const;
   return channels.map((channel) => {
     const sender = senders.find((s) => s.channel === channel);
     return {

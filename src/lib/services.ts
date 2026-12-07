@@ -13,6 +13,7 @@ import {
   type Niche,
 } from "@/db/schema";
 import { conflict, notFound, unprocessable } from "./errors";
+import { dispatchLeadEvent } from "./integrations/automation-events";
 import { assertCustomValues } from "./lead-fields";
 import {
   dedupValues,
@@ -700,6 +701,8 @@ export async function upsertLead(
       { matched_by: keys.cpf ? "cpf" : keys.email ? "email" : "documento" },
     );
     invalidateLeadCountCache();
+    // Best-effort p/ Zapier/n8n da empresa — nunca trava o upsert.
+    void dispatchLeadEvent(lead, "lead.updated", actor);
     return { lead, action: "updated" };
   }
 
@@ -711,6 +714,8 @@ export async function upsertLead(
       .returning();
     await recordActivity(lead.id, "created", "Lead criado", `Etapa inicial: ${lead.status} (origem: ${lead.source}).`, actor, {});
     invalidateLeadCountCache();
+    // Best-effort p/ Zapier/n8n da empresa — nunca trava a criação.
+    void dispatchLeadEvent(lead, "lead.created", actor);
     return { lead, action: "created" };
   } catch (err) {
     // Corrida: outro request criou o mesmo lead primeiro (indice unico parcial).
@@ -728,6 +733,7 @@ export async function upsertLead(
           .where(eq(leads.id, raced.id))
           .returning();
         invalidateLeadCountCache();
+        void dispatchLeadEvent(lead, "lead.updated", actor);
         return { lead, action: "updated" };
       }
     }
@@ -817,6 +823,8 @@ export async function updateLead(
   } else {
     await recordActivity(lead.id, "updated", "Lead atualizado", null, actor, {});
   }
+  // Best-effort p/ Zapier/n8n da empresa — nunca trava a atualização.
+  void dispatchLeadEvent(lead, "lead.updated", actor);
   return lead;
 }
 

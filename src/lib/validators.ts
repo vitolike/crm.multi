@@ -415,6 +415,21 @@ export const deliveryListQuerySchema = z.object({
 
 export type DeliveryListQuery = z.infer<typeof deliveryListQuerySchema>;
 
+/** Publicação em rede social (/api/v1/social/publish) — um provedor por chamada. */
+export const socialPublishSchema = z.object({
+  company_id: z.string().uuid(),
+  provider: z.enum(["facebook", "instagram", "tiktok", "twitter-x"]),
+  text: z.string().trim().min(1).max(2200),
+  media_url: z.string().trim().url().max(2048).optional(),
+  video_url: z.string().trim().url().max(2048).optional(),
+  link_url: z.string().trim().url().max(2048).optional(),
+  privacy_level: z
+    .enum(["SELF_ONLY", "PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR"])
+    .optional(),
+});
+
+export type SocialPublishInput = z.infer<typeof socialPublishSchema>;
+
 /* ------------------------------------------- applications (módulo admin) */
 
 /** JSON livre (settings/metadata) com teto de tamanho serializado. */
