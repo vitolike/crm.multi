@@ -10,6 +10,7 @@ import {
   Plug2,
   Plus,
   SlidersHorizontal,
+  TrendingUp,
 } from "lucide-react";
 import { FollowUpFeatured, type FollowUpItem } from "@/components/follow-up-featured";
 import { DbErrorPanel } from "@/components/db-error";
@@ -74,6 +75,7 @@ export default async function DashboardPage() {
     .filter((r) => LOST_KEYS.includes(r.status))
     .reduce((acc, r) => acc + r.value, 0);
   const inProgress = Math.max(0, stats.total - stats.won - lost);
+  const leadBarMax = Math.max(lost, inProgress, stats.won, 1);
 
   /* "Por etapa": semicírculo proporcional ao total de leads */
   const byStatusDesc = [...stats.byStatus].sort((a, b) => b.value - a.value);
@@ -112,13 +114,13 @@ export default async function DashboardPage() {
       {/* Cabeçalho (mesma estrutura atual) */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="flex items-center gap-3 text-xl font-bold tracking-tight">
+          <h1 className="flex items-center gap-3 text-[22px] font-bold tracking-tight">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-blue-500/30 bg-blue-500/10 text-blue-300">
               <LayoutDashboard className="h-4 w-4" aria-hidden />
             </span>
             Dashboard
           </h1>
-          <p className="mt-1 text-sm text-zinc-400">
+          <p className="mt-1 text-[13px] text-zinc-400">
             Visão geral dos leads por empresa e nicho
             {scope.companyId || scope.nicheId ? " (escopo do seletor do topo aplicado)" : ""}.
           </p>
@@ -149,13 +151,11 @@ export default async function DashboardPage() {
       {/* Linha principal: Leads (azul) · Por etapa (índigo) · Follow-ups (escuro) */}
       <div className="grid gap-4 xl:grid-cols-[1.25fr_1.1fr_1fr]">
         {/* Leads */}
-        <section className="relative min-h-[212px] overflow-hidden rounded-[20px] bg-gradient-to-br from-[#0068d8] via-[#0a84ff] to-[#2d6bff] p-5 text-white shadow-[0_8px_32px_rgba(10,80,200,0.35)]">
+        <section className="relative flex min-h-[228px] flex-col overflow-hidden rounded-[20px] bg-gradient-to-br from-[#0068d8] via-[#0a84ff] to-[#2d6bff] p-5 text-white shadow-[0_8px_32px_rgba(10,80,200,0.35)]">
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="text-base font-semibold tracking-tight">Leads</h2>
-              <p className="mt-0.5 text-xs text-white/85">
-                {stats.total} no escopo atual · {conversion}% convertidos
-              </p>
+              <p className="mt-0.5 text-xs text-white/85">Total no escopo atual</p>
             </div>
             <Link
               href="/leads"
@@ -166,45 +166,68 @@ export default async function DashboardPage() {
             </Link>
           </div>
 
-          <div className="absolute right-5 bottom-5 left-5 flex items-end gap-4">
+          <div className="mt-4 flex flex-1 items-end justify-between gap-3">
             <div>
-              <b className="block text-[26px] leading-none font-semibold tabular-nums">{lost}</b>
+              <b className="block text-[40px] leading-none font-bold tracking-tight tabular-nums">{stats.total}</b>
+              <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-semibold">
+                <TrendingUp className="h-3 w-3" aria-hidden />
+                {conversion}% convertidos
+              </span>
+            </div>
+            {/* Barras proporcionais perdidos · em andamento · convertidos (valores na linha abaixo) */}
+            <div className="hidden shrink-0 items-end gap-1.5 sm:flex" aria-hidden>
+              {[
+                { value: lost, dotted: true },
+                { value: inProgress, striped: true },
+                { value: stats.won, solid: true },
+              ].map((bar, i) => (
+                <div
+                  key={i}
+                  className="w-[38px] shrink-0 rounded-t-[10px]"
+                  style={{
+                    height: `${Math.max(16, Math.round((bar.value / leadBarMax) * 72))}px`,
+                    ...(bar.dotted
+                      ? {
+                          backgroundImage: "radial-gradient(rgba(255,255,255,0.75) 1.6px, transparent 1.7px)",
+                          backgroundSize: "9px 9px",
+                        }
+                      : bar.striped
+                        ? {
+                            background:
+                              "repeating-linear-gradient(-48deg, rgba(4,18,46,0.85) 0 5px, transparent 5px 11px)",
+                          }
+                        : {
+                            background:
+                              "linear-gradient(to bottom, #04122e, rgba(4,18,46,0.35))",
+                          }),
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-5 grid grid-cols-4 gap-3 border-t border-white/20 pt-4">
+            <div>
+              <b className="block text-[20px] leading-none font-semibold tabular-nums">{lost}</b>
               <span className="mt-1.5 block text-[11px] font-medium whitespace-nowrap text-white/85">Perdidos</span>
             </div>
             <div>
-              <b className="block text-[26px] leading-none font-semibold tabular-nums">{inProgress}</b>
+              <b className="block text-[20px] leading-none font-semibold tabular-nums">{inProgress}</b>
               <span className="mt-1.5 block text-[11px] font-medium whitespace-nowrap text-white/85">Em andamento</span>
             </div>
             <div>
-              <b className="block text-[26px] leading-none font-semibold tabular-nums">{followUpItems.length}</b>
+              <b className="block text-[20px] leading-none font-semibold tabular-nums">{followUpItems.length}</b>
               <span className="mt-1.5 block text-[11px] font-medium whitespace-nowrap text-white/85">Follow-ups</span>
             </div>
             <div>
-              <b className="block text-[32px] leading-none font-semibold tabular-nums">{stats.won}</b>
+              <b className="block text-[20px] leading-none font-semibold tabular-nums">{stats.won}</b>
               <span className="mt-1.5 block text-[11px] font-medium whitespace-nowrap text-white/85">Convertidos</span>
-            </div>
-            <div className="ml-auto hidden shrink-0 items-end min-[1500px]:flex" aria-hidden>
-              <div
-                className="h-[52px] w-[46px] shrink-0 rounded-t-[10px]"
-                style={{
-                  backgroundImage: "radial-gradient(rgba(255,255,255,0.75) 1.6px, transparent 1.7px)",
-                  backgroundSize: "9px 9px",
-                }}
-              />
-              <div
-                className="h-[72px] w-[46px] shrink-0 rounded-t-[10px]"
-                style={{
-                  background:
-                    "repeating-linear-gradient(-48deg, rgba(4,18,46,0.85) 0 5px, transparent 5px 11px)",
-                }}
-              />
-              <div className="h-[92px] w-[46px] shrink-0 rounded-t-[10px] bg-gradient-to-b from-[#04122e] via-[#04122e]/35 to-transparent" />
             </div>
           </div>
         </section>
 
         {/* Por etapa */}
-        <section className="relative min-h-[212px] overflow-hidden rounded-[20px] bg-gradient-to-br from-[#6d68ff] via-[#5e5ce6] to-[#4b45d9] p-5 text-white shadow-[0_8px_32px_rgba(70,60,220,0.32)]">
+        <section className="relative flex min-h-[228px] flex-col overflow-hidden rounded-[20px] bg-gradient-to-br from-[#6d68ff] via-[#5e5ce6] to-[#4b45d9] p-5 text-white shadow-[0_8px_32px_rgba(70,60,220,0.32)]">
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="text-base font-semibold tracking-tight">Por etapa</h2>
@@ -220,10 +243,10 @@ export default async function DashboardPage() {
           </div>
 
           {byStatusDesc.length === 0 ? (
-            <p className="mt-10 text-sm text-white/85">Sem dados de etapas neste escopo.</p>
+            <p className="mt-auto text-sm text-white/85">Sem dados de etapas neste escopo.</p>
           ) : (
-            <>
-              <ul className="absolute bottom-5 left-5 grid gap-2 text-xs font-semibold">
+            <div className="mt-4 flex flex-1 items-end justify-between gap-3">
+              <ul className="w-[48%] space-y-2 text-xs font-semibold">
                 {byStatusDesc.slice(0, 4).map((r) => (
                   <li key={r.status} className="flex items-center gap-2.5">
                     <span
@@ -231,8 +254,11 @@ export default async function DashboardPage() {
                       style={{ backgroundColor: genericStageColor(r.status) }}
                       aria-hidden
                     />
-                    {genericStageLabel(r.status)}
+                    <span className="min-w-0 flex-1 truncate">{genericStageLabel(r.status)}</span>
                     <span className="font-medium text-white/75 tabular-nums">{r.value}</span>
+                    <span className="w-9 text-right font-medium text-white/55 tabular-nums">
+                      {stats.total ? `${Math.round((r.value / stats.total) * 100)}%` : "—"}
+                    </span>
                   </li>
                 ))}
                 {byStatusDesc.length > 4 && (
@@ -240,35 +266,32 @@ export default async function DashboardPage() {
                 )}
               </ul>
 
-              <div className="absolute top-1/2 left-[54%] -translate-x-1/2 -translate-y-1/2 rounded-full bg-white px-4 py-1.5 text-sm font-bold text-[#2320b8] tabular-nums shadow-[0_10px_24px_rgba(20,15,90,0.35)]">
-                {stats.total} leads
-              </div>
-
-              <svg
-                className="absolute right-[-6px] bottom-[-4px] w-[55%] max-w-[225px]"
-                viewBox="0 0 200 118"
-                aria-hidden
-              >
-                <path
-                  d="M20 105 A80 80 0 0 1 180 105"
-                  fill="none"
-                  stroke="rgba(255,255,255,0.18)"
-                  strokeWidth="26"
-                />
-                {segments.map((s) => (
+              <div className="relative w-[52%] max-w-[220px] shrink-0">
+                <div className="absolute top-[56%] left-1/2 z-10 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white px-3.5 py-1.5 text-[13px] font-bold whitespace-nowrap text-[#2320b8] tabular-nums shadow-[0_10px_24px_rgba(20,15,90,0.35)]">
+                  {stats.total} leads
+                </div>
+                <svg className="block w-full" viewBox="0 0 200 118" aria-hidden>
                   <path
-                    key={s.status}
                     d="M20 105 A80 80 0 0 1 180 105"
                     fill="none"
-                    stroke={genericStageColor(s.status)}
+                    stroke="rgba(255,255,255,0.18)"
                     strokeWidth="26"
-                    strokeDasharray={`${Math.max(0, s.len - 1.5)} ${ARC}`}
-                    strokeDashoffset={-s.offset}
                   />
-                ))}
-                <path d="M0 118 L200 118 L200 109 L0 109 Z" fill="#141a38" opacity="0.85" />
-              </svg>
-            </>
+                  {segments.map((s) => (
+                    <path
+                      key={s.status}
+                      d="M20 105 A80 80 0 0 1 180 105"
+                      fill="none"
+                      stroke={genericStageColor(s.status)}
+                      strokeWidth="26"
+                      strokeDasharray={`${Math.max(0, s.len - 1.5)} ${ARC}`}
+                      strokeDashoffset={-s.offset}
+                    />
+                  ))}
+                  <path d="M0 118 L200 118 L200 109 L0 109 Z" fill="#141a38" opacity="0.85" />
+                </svg>
+              </div>
+            </div>
           )}
         </section>
 
@@ -296,7 +319,12 @@ export default async function DashboardPage() {
               Nenhum follow-up pendente neste escopo.
             </p>
           ) : (
-            <FollowUpFeatured items={followUpItems} />
+            <>
+              <FollowUpFeatured items={followUpItems} />
+              <p className="mt-3 text-[11px] text-zinc-500">
+                {followUpItems.length} follow-up(s) vencido(s) ou para hoje neste escopo
+              </p>
+            </>
           )}
         </section>
       </div>
@@ -446,7 +474,24 @@ export default async function DashboardPage() {
                     <StatusChip status={lead.status} stages={nicheById.get(lead.nicheId)?.stages} />
                   </td>
                   <td className="px-4 py-3 text-zinc-300">{lead.source}</td>
-                  <td className="px-4 py-3 font-semibold tabular-nums">{lead.score}</td>
+                  <td className="px-4 py-3">
+                    <div
+                      className="flex items-center gap-2"
+                      role="meter"
+                      aria-label={`Score ${lead.score}`}
+                      aria-valuenow={lead.score}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                    >
+                      <span className="h-1.5 w-16 overflow-hidden rounded-full bg-white/[0.08]" aria-hidden>
+                        <span
+                          className="block h-full rounded-full bg-[linear-gradient(90deg,#0a84ff,#5e5ce6)]"
+                          style={{ width: `${Math.min(100, Math.max(0, lead.score))}%` }}
+                        />
+                      </span>
+                      <span className="font-semibold tabular-nums">{lead.score}</span>
+                    </div>
+                  </td>
                   <td className="px-4 py-3 text-zinc-400">{formatDate(lead.lastActivityAt)}</td>
                   <td className="px-4 py-3 text-right">
                     <Link
@@ -478,9 +523,14 @@ export default async function DashboardPage() {
           <div className="mt-4 space-y-3">
             {byNicheDesc.map((row) => (
               <div key={row.nicheId} className="text-sm">
-                <div className="mb-1 flex justify-between">
+                <div className="mb-1 flex items-baseline justify-between gap-3">
                   <span className="font-medium">{row.name}</span>
-                  <span className="text-zinc-400 tabular-nums">{row.value}</span>
+                  <span className="text-zinc-400 tabular-nums">
+                    {row.value}
+                    <span className="ml-1.5 text-xs text-zinc-500">
+                      {stats.total ? `${Math.round((row.value / stats.total) * 100)}%` : ""}
+                    </span>
+                  </span>
                 </div>
                 <div className="h-2 overflow-hidden rounded-full bg-white/[0.08]">
                   <div
@@ -501,10 +551,10 @@ export default async function DashboardPage() {
             <History className="h-4 w-4 text-blue-300" aria-hidden /> Atividade recente
           </h2>
           <p className="mt-0.5 text-xs text-zinc-500">Últimos eventos nos leads deste escopo</p>
-          <ul className="mt-4 space-y-3">
+          <ul className="relative mt-4 space-y-3 before:absolute before:top-2 before:bottom-2 before:left-[3.5px] before:w-px before:bg-white/[0.08]">
             {stats.recentActivities.map((act) => (
-              <li key={act.id} className="flex gap-3">
-                <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#0a84ff]" aria-hidden />
+              <li key={act.id} className="relative flex gap-3">
+                <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#0a84ff] ring-4 ring-white/[0.04]" aria-hidden />
                 <div className="min-w-0">
                   <p className="truncate text-sm text-zinc-200">
                     {act.title}{" "}

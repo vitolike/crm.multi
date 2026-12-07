@@ -37,10 +37,13 @@ export function MobileTabBar() {
               key={href}
               href={href}
               aria-current={active ? "page" : undefined}
-              className={`flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition active:scale-95 ${
+              className={`relative flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition active:scale-95 ${
                 active ? "text-[#64b5ff]" : "text-zinc-500 hover:text-zinc-300"
               }`}
             >
+              {active && (
+                <span className="absolute top-0 h-[3px] w-8 rounded-full bg-[#0a84ff]" aria-hidden />
+              )}
               <Icon className="h-5 w-5" aria-hidden />
               {label}
             </Link>

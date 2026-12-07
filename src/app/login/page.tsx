@@ -15,7 +15,7 @@ export default async function LoginPage({
     <main className="flex min-h-dvh items-center justify-center px-4 py-10">
       <div className="w-full max-w-sm">
         <div className="mb-6 flex flex-col items-center text-center">
-          <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-[0_0_32px_rgb(227_179_65/0.3)]">
+          <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-[#0a84ff] to-[#5e5ce6] text-white shadow-[0_8px_32px_rgb(10_132_255/0.45)]">
             <Spade className="h-7 w-7 fill-white" aria-hidden />
           </div>
           <h1 className="text-xl font-bold tracking-tight">CRM Multi</h1>

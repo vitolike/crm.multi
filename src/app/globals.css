@@ -44,6 +44,11 @@
   --scrollbar-thumb: rgb(245 247 250 / 0.18);
 }
 
+::selection {
+  background: rgb(10 132 255 / 0.35);
+  color: #fff;
+}
+
 body {
   @apply bg-[#05070d] text-zinc-100 antialiased;
   /* wallpaper aurora discreto atras dos materiais glass */
@@ -71,13 +76,36 @@ textarea:focus-visible,
     @apply mb-1.5 block text-xs font-medium text-zinc-400;
   }
   .field-input {
-    @apply min-h-11 w-full rounded-xl border border-white/[0.08] bg-white/[0.06] px-3 py-2 text-sm text-zinc-50 shadow-none transition outline-none placeholder:text-zinc-500 focus:border-[#0a84ff] focus:ring-2 focus:ring-[#0a84ff]/25;
+    @apply min-h-11 w-full rounded-[10px] border border-white/[0.08] bg-white/[0.06] px-3 py-2 text-sm text-zinc-50 shadow-[inset_0_1px_0_rgb(255_255_255/0.05)] transition outline-none placeholder:text-zinc-500 focus:border-[#0a84ff] focus:ring-2 focus:ring-[#0a84ff]/25;
   }
   .field-input:disabled {
     @apply bg-white/[0.03] text-zinc-500;
   }
+  /* Design system de inputs (components/form-fields.tsx): tamanhos + ajuda/erro */
+  .field-input-sm {
+    @apply min-h-9 py-1.5 text-xs;
+  }
+  .field-input-lg {
+    @apply min-h-12 py-2.5 text-base;
+  }
+  .field-input[aria-invalid="true"] {
+    @apply border-red-400/70 focus:border-red-400 focus:ring-red-400/25;
+  }
+  .field-help {
+    @apply mt-1 text-xs text-zinc-500;
+  }
+  .field-error {
+    @apply mt-1 text-xs text-red-300;
+  }
   .card-panel {
-    @apply rounded-[20px] border border-white/[0.07] bg-white/[0.045] shadow-[0_8px_32px_rgb(0_0_0/0.35)] backdrop-blur-xl;
+    @apply rounded-[20px] border border-white/[0.08] bg-[linear-gradient(180deg,rgb(255_255_255/0.06),rgb(255_255_255/0.035))] shadow-[inset_0_1px_0_rgb(255_255_255/0.06),0_8px_32px_rgb(0_0_0/0.35)] backdrop-blur-xl;
+  }
+  /* Rotulo de secao da sidebar (padrao do template HeroUI, na paleta atual) */
+  .nav-section-label {
+    @apply px-2.5 pt-5 pb-1.5 text-[11px] font-medium text-zinc-500;
+  }
+  .nav-section-label:first-child {
+    @apply pt-1;
   }
   .btn-primary-native {
     @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-[#0a84ff] px-5 py-2 text-sm font-semibold text-white shadow-none transition hover:bg-[#2d95ff] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
@@ -89,10 +117,15 @@ textarea:focus-visible,
     @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-red-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-400 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
   }
   .link-nav {
-    @apply flex min-h-9 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-zinc-400 transition hover:bg-white/[0.06] hover:text-white;
+    @apply relative flex min-h-8 items-center gap-2.5 rounded-[10px] px-2.5 py-1.5 text-[13px] font-medium text-zinc-400 transition hover:bg-white/[0.06] hover:text-white;
   }
   .link-nav-active {
-    @apply bg-white/[0.10] font-semibold text-white shadow-none;
+    @apply bg-white/[0.09] font-semibold text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.07)];
+  }
+  /* Indicador ativo: barrinha azul do sistema na esquerda do item (estilo template) */
+  .link-nav-active::before {
+    content: "";
+    @apply absolute top-1/2 left-0 h-4 w-[3px] -translate-y-1/2 rounded-full bg-[#0a84ff];
   }
 }
 
@@ -140,6 +173,15 @@ main > div:first-child {
 }
 .link-nav:active {
   transform: scale(0.98);
+}
+
+/* Wizard: entrada suave da etapa ativa (desligado em prefers-reduced-motion, abaixo) */
+.wizard-step-enter {
+  animation: wizard-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes wizard-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

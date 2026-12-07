@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   Building2,
   ChevronDown,
+  ChevronLeft,
   Layers,
   LogOut,
   Plus,
@@ -43,6 +44,36 @@ function closeDetails(event: React.MouseEvent<HTMLElement>) {
   event.currentTarget.closest("details")?.removeAttribute("open");
 }
 
+/* Título da seção atual na topbar (mesmo padrão voltar + título do template). */
+const SECTION_TITLES: { prefix: string; title: string }[] = [
+  { prefix: "/dashboard", title: "Dashboard" },
+  { prefix: "/leads/novo", title: "Novo lead" },
+  { prefix: "/leads", title: "Leads" },
+  { prefix: "/pipeline", title: "Pipeline" },
+  { prefix: "/campaigns/nova", title: "Nova campanha" },
+  { prefix: "/campaigns", title: "Campanhas" },
+  { prefix: "/import", title: "Importar leads" },
+  { prefix: "/niches", title: "Nichos" },
+  { prefix: "/companies", title: "Empresas" },
+  { prefix: "/integrations", title: "Integrações" },
+  { prefix: "/admin/apps", title: "Aplicações" },
+  { prefix: "/settings/users", title: "Usuários" },
+  { prefix: "/settings/lead-fields", title: "Campos do lead" },
+  { prefix: "/profile", title: "Meu perfil" },
+];
+
+function sectionTitle(pathname: string): string | null {
+  let best: string | null = null;
+  let bestLen = -1;
+  for (const { prefix, title } of SECTION_TITLES) {
+    if ((pathname === prefix || pathname.startsWith(`${prefix}/`)) && prefix.length > bestLen) {
+      best = title;
+      bestLen = prefix.length;
+    }
+  }
+  return best;
+}
+
 function setCookie(name: string, value: string) {
   if (value) {
     document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=31536000; samesite=lax`;
@@ -51,8 +82,13 @@ function setCookie(name: string, value: string) {
   }
 }
 
+const segmentSelect =
+  "max-w-36 cursor-pointer appearance-none bg-transparent pr-1 text-xs font-medium text-zinc-100 outline-none [&>option]:text-zinc-900";
+
 export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarProps) {
   const router = useRouter();
+  const pathname = usePathname();
+  const title = sectionTitle(pathname);
   const canCreateLead = user?.role === "admin" || user?.role === "operator";
   const searchRef = useRef<HTMLInputElement>(null);
   const [scrolled, setScrolled] = useState(false);
@@ -81,61 +117,81 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
         scrolled ? "shadow-[0_8px_24px_rgb(0_0_0/0.35)]" : ""
       }`}
     >
-      <div className="scroll-thin flex h-12 items-center gap-2 overflow-x-auto px-3 sm:px-4">
+      <div className="scroll-thin flex h-[52px] items-center gap-2 overflow-x-auto px-3 sm:px-5 lg:gap-3">
         {/* Mobile logo */}
         <div className="flex items-center gap-2 lg:hidden">
-          <div className="flex h-8 w-8 items-center justify-center rounded-[9px] bg-[#0a84ff] text-white">
+          <div className="flex h-8 w-8 items-center justify-center rounded-[9px] bg-gradient-to-br from-[#0a84ff] to-[#5e5ce6] text-white">
             <Spade className="h-4 w-4 fill-white" aria-hidden />
           </div>
           <span className="text-[13px] font-semibold tracking-tight">CRM Multi</span>
         </div>
 
-        {user?.companyId ? (
-          <span className="flex h-8 shrink-0 items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.06] px-3 text-xs font-medium text-zinc-200">
-            <Building2 className="h-3.5 w-3.5 text-[#64b5ff]" aria-hidden />
-            {user.companyName ?? "Minha empresa"}
-          </span>
-        ) : (
-        <label className="flex items-center gap-1.5 text-zinc-400">
-          <Building2 className="h-4 w-4 text-[#64b5ff]" aria-hidden />
-          <select
-            className="field-input min-h-8 w-auto max-w-32 rounded-full !py-1 text-xs"
-            value={companyId ?? ""}
-            onChange={(e) => {
-              setCookie(COMPANY_COOKIE, e.target.value);
-              router.refresh();
-            }}
-            aria-label="Empresa ativa"
+        {/* Voltar + seção atual (padrão do banner do template) */}
+        {title && pathname !== "/dashboard" && (
+          <button
+            type="button"
+            onClick={() => router.back()}
+            aria-label="Voltar"
+            className="hidden h-8 w-8 shrink-0 place-items-center rounded-full border border-white/[0.08] bg-white/[0.05] text-zinc-300 transition hover:bg-white/[0.10] hover:text-white active:scale-95 md:grid"
           >
-            <option value="">Todas</option>
-            {companies.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </label>
+            <ChevronLeft className="h-4 w-4" aria-hidden />
+          </button>
         )}
+        {title && (
+          <span className="hidden shrink-0 text-sm font-semibold tracking-tight text-zinc-100 md:block" aria-current="page">
+            {title}
+          </span>
+        )}
+        {(title || user?.companyId) && <span className="hidden h-4 w-px shrink-0 bg-white/10 md:block" aria-hidden />}
 
-        <label className="flex items-center gap-1.5 text-zinc-400">
-          <Layers className="h-4 w-4 text-[#64b5ff]" aria-hidden />
-          <select
-            className="field-input min-h-8 w-auto max-w-32 rounded-full !py-1 text-xs"
-            value={nicheId ?? ""}
-            onChange={(e) => {
-              setCookie(NICHE_COOKIE, e.target.value);
-              router.refresh();
-            }}
-            aria-label="Nicho ativo"
-          >
-            <option value="">Todos</option>
-            {niches.map((n) => (
-              <option key={n.id} value={n.id}>
-                {n.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="flex shrink-0 items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.05] p-1 shadow-[inset_0_1px_0_rgb(255_255_255/0.05)]">
+            {user?.companyId ? (
+              <span className="flex items-center gap-1.5 pr-1 pl-2 text-xs font-medium text-zinc-200">
+                <Building2 className="h-3.5 w-3.5 shrink-0 text-[#64b5ff]" aria-hidden />
+                {user.companyName ?? "Minha empresa"}
+              </span>
+            ) : (
+              <label className="flex items-center gap-1.5 pl-2 text-zinc-400">
+                <Building2 className="h-3.5 w-3.5 shrink-0 text-[#64b5ff]" aria-hidden />
+                <select
+                  className={segmentSelect}
+                  value={companyId ?? ""}
+                  onChange={(e) => {
+                    setCookie(COMPANY_COOKIE, e.target.value);
+                    router.refresh();
+                  }}
+                  aria-label="Empresa ativa"
+                >
+                  <option value="">Todas</option>
+                  {companies.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <span className="h-4 w-px bg-white/10" aria-hidden />
+            <label className="flex items-center gap-1.5 pr-2 pl-1 text-zinc-400">
+              <Layers className="h-3.5 w-3.5 shrink-0 text-[#64b5ff]" aria-hidden />
+              <select
+                className={segmentSelect}
+                value={nicheId ?? ""}
+                onChange={(e) => {
+                  setCookie(NICHE_COOKIE, e.target.value);
+                  router.refresh();
+                }}
+                aria-label="Nicho ativo"
+              >
+                <option value="">Todos</option>
+                {niches.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+        </div>
 
         <form action="/leads" method="get" className="relative mx-auto min-w-40 flex-1 transition-[max-width] duration-300 focus-within:max-w-lg sm:max-w-sm">
           <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-zinc-500" />
@@ -165,14 +221,14 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
               className="flex h-9 cursor-pointer list-none items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.06] pr-2.5 pl-1 backdrop-blur transition hover:bg-white/[0.10] [&::-webkit-details-marker]:hidden"
               aria-label={`Conta de ${user.name}`}
             >
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#0a84ff] text-[11px] font-bold text-white">
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-[#0a84ff] to-[#5e5ce6] text-[11px] font-bold text-white">
                 {initials(user.name)}
               </span>
               <span className="hidden max-w-32 truncate text-sm font-medium md:block">{user.name}</span>
               <ChevronDown className="h-4 w-4 text-zinc-400" aria-hidden />
             </summary>
             <div className="card-panel menu-pop absolute top-full right-0 z-50 mt-2 w-64 p-2 shadow-2xl shadow-black/50">
-              <div className="border-b border-zinc-800 px-3 py-2.5">
+              <div className="border-b border-white/[0.07] px-3 py-2.5">
                 <p className="truncate text-sm font-semibold text-zinc-50">{user.name}</p>
                 <p className="truncate text-xs text-zinc-400">{user.email}</p>
                 <p className="mt-1 text-xs font-medium text-blue-300">
@@ -183,7 +239,7 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
               <Link
                 href="/profile"
                 onClick={closeDetails}
-                className="mt-1 flex min-h-11 items-center gap-2.5 rounded-lg px-3 text-sm text-zinc-200 hover:bg-zinc-800"
+                className="mt-1 flex min-h-11 items-center gap-2.5 rounded-lg px-3 text-sm text-zinc-200 transition hover:bg-white/[0.07]"
               >
                 <UserRound className="h-4 w-4 text-blue-300" aria-hidden /> Meu perfil
               </Link>
@@ -191,7 +247,7 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
                 <Link
                   href="/settings/users"
                   onClick={closeDetails}
-                  className="flex min-h-11 items-center gap-2.5 rounded-lg px-3 text-sm text-zinc-200 hover:bg-zinc-800"
+                  className="flex min-h-11 items-center gap-2.5 rounded-lg px-3 text-sm text-zinc-200 transition hover:bg-white/[0.07]"
                 >
                   <UserCog className="h-4 w-4 text-blue-300" aria-hidden /> Usuários
                 </Link>

@@ -88,7 +88,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 <span className="font-mono font-semibold">npm run db:migrate</span>.
               </div>
             )}
-            <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-4 pb-24 sm:px-5 lg:pb-4">{children}</main>
+            <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 pt-4 pb-24 sm:px-6 lg:px-8 lg:pt-6 lg:pb-10">{children}</main>
             <MobileTabBar />
           </div>
         </div>
