@@ -84,7 +84,7 @@ export default async function LeadDetailPage({
             {initials(lead.name)}
           </span>
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-2xl font-bold tracking-tight">{lead.name}</h1>
+            <h1 className="truncate text-xl font-bold tracking-tight">{lead.name}</h1>
             <p className="mt-1 text-sm text-zinc-400">
               {company?.name ?? "Empresa"} · {niche?.name ?? "Nicho"} · origem {lead.source}
             </p>

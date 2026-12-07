@@ -44,9 +44,9 @@ export default async function IntegrationsPage() {
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <div>
-        <h1 className="flex items-center gap-3 text-2xl font-bold tracking-tight">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/30 bg-blue-500/10 text-blue-300">
-            <Plug2 className="h-5 w-5" aria-hidden />
+        <h1 className="flex items-center gap-3 text-xl font-bold tracking-tight">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-blue-500/30 bg-blue-500/10 text-blue-300">
+            <Plug2 className="h-4 w-4" aria-hidden />
           </span>
           Integrações / API
         </h1>

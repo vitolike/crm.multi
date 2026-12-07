@@ -113,6 +113,35 @@ textarea:focus-visible,
   background: transparent;
 }
 
+/* Efeitos e transicoes (desligados em prefers-reduced-motion, abaixo) */
+main > div:first-child {
+  animation: page-in 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+.menu-pop {
+  animation: menu-in 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: top right;
+}
+@keyframes menu-in {
+  from { opacity: 0; transform: scale(0.96) translateY(-2px); }
+  to { opacity: 1; transform: none; }
+}
+.card-panel {
+  transition: border-color 0.2s ease, transform 0.2s ease;
+}
+.card-panel:hover {
+  border-color: rgb(255 255 255 / 0.12);
+}
+.btn-primary-native:hover {
+  box-shadow: 0 8px 24px rgb(10 132 255 / 0.35);
+}
+.link-nav:active {
+  transform: scale(0.98);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

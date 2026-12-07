@@ -104,7 +104,7 @@ export function PipelineBoard({ stages, leads: initialLeads, canEdit = true }: P
                       setDragId(null);
                       setOverStage(null);
                     }}
-                    className={`cursor-grab rounded-xl border border-[#22345a] bg-[#111a2e] p-3 transition hover:border-blue-500/40 hover:bg-[#16233c] active:cursor-grabbing ${
+                    className={`cursor-grab rounded-xl border border-[#22345a] bg-[#111a2e] p-3 transition duration-200 hover:-translate-y-0.5 hover:border-blue-500/40 hover:bg-[#16233c] hover:shadow-[0_10px_24px_rgb(0_0_0/0.35)] active:cursor-grabbing ${
                       dragId === lead.id ? "opacity-50" : ""
                     } ${savingId === lead.id ? "animate-pulse" : ""}`}
                   >

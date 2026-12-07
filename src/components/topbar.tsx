@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Building2,
   ChevronDown,
@@ -58,6 +58,7 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
   const router = useRouter();
   const canCreateLead = user?.role === "admin" || user?.role === "operator";
   const searchRef = useRef<HTMLInputElement>(null);
+  const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -67,12 +68,22 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
         searchRef.current?.select();
       }
     };
+    const onScroll = () => setScrolled(window.scrollY > 8);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", onScroll);
+    };
   }, []);
 
   return (
-    <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-[#05070d]/70 backdrop-blur-xl">
+    <header
+      className={`sticky top-0 z-30 border-b border-white/[0.06] bg-[#05070d]/70 backdrop-blur-xl transition-shadow duration-300 ${
+        scrolled ? "shadow-[0_8px_24px_rgb(0_0_0/0.35)]" : ""
+      }`}
+    >
       <div className="scroll-thin flex h-12 items-center gap-2 overflow-x-auto px-3 sm:px-4">
         {/* Mobile logo */}
         <div className="flex items-center gap-2 lg:hidden">
@@ -91,7 +102,7 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
         <label className="flex items-center gap-1.5 text-zinc-400">
           <Building2 className="h-4 w-4 text-[#64b5ff]" aria-hidden />
           <select
-            className="field-input min-h-8 w-auto max-w-40 rounded-full !py-1 text-xs"
+            className="field-input min-h-8 w-auto max-w-32 rounded-full !py-1 text-xs"
             value={companyId ?? ""}
             onChange={(e) => {
               setCookie(COMPANY_COOKIE, e.target.value);
@@ -112,7 +123,7 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
         <label className="flex items-center gap-1.5 text-zinc-400">
           <Layers className="h-4 w-4 text-[#64b5ff]" aria-hidden />
           <select
-            className="field-input min-h-8 w-auto max-w-40 rounded-full !py-1 text-xs"
+            className="field-input min-h-8 w-auto max-w-32 rounded-full !py-1 text-xs"
             value={nicheId ?? ""}
             onChange={(e) => {
               setCookie(NICHE_COOKIE, e.target.value);
@@ -129,7 +140,7 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
           </select>
         </label>
 
-        <form action="/leads" method="get" className="relative mx-auto min-w-40 flex-1 sm:max-w-md">
+        <form action="/leads" method="get" className="relative mx-auto min-w-40 flex-1 transition-[max-width] duration-300 focus-within:max-w-lg sm:max-w-sm">
           <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-zinc-500" />
           <input
             ref={searchRef}
@@ -178,7 +189,7 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
               <span className="hidden max-w-32 truncate text-sm font-medium md:block">{user.name}</span>
               <ChevronDown className="h-4 w-4 text-zinc-400" aria-hidden />
             </summary>
-            <div className="card-panel absolute top-full right-0 z-50 mt-2 w-64 p-2 shadow-2xl shadow-black/50">
+            <div className="card-panel menu-pop absolute top-full right-0 z-50 mt-2 w-64 p-2 shadow-2xl shadow-black/50">
               <div className="border-b border-zinc-800 px-3 py-2.5">
                 <p className="truncate text-sm font-semibold text-zinc-50">{user.name}</p>
                 <p className="truncate text-xs text-zinc-400">{user.email}</p>

@@ -66,9 +66,9 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="flex items-center gap-3 text-2xl font-bold tracking-tight">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/30 bg-blue-500/10 text-blue-300">
-              <Users className="h-5 w-5" aria-hidden />
+          <h1 className="flex items-center gap-3 text-xl font-bold tracking-tight">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-blue-500/30 bg-blue-500/10 text-blue-300">
+              <Users className="h-4 w-4" aria-hidden />
             </span>
             Leads
           </h1>

@@ -84,7 +84,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 <span className="font-mono font-semibold">npm run db:migrate</span>.
               </div>
             )}
-            <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">{children}</main>
+            <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-4 sm:px-5">{children}</main>
           </div>
         </div>
       </body>

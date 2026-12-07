@@ -18,7 +18,7 @@ export default async function LoginPage({
           <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-[0_0_32px_rgb(227_179_65/0.3)]">
             <Spade className="h-7 w-7 fill-white" aria-hidden />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight">CRM Multi</h1>
+          <h1 className="text-xl font-bold tracking-tight">CRM Multi</h1>
           <p className="mt-1 text-sm text-zinc-400">Acesso restrito à equipe · multi-nicho & multi-empresa</p>
         </div>
 
