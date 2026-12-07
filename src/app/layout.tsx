@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { cookies, headers } from "next/headers";
 import "./globals.css";
 import { AutoLogout } from "@/components/auto-logout";
+import { MobileTabBar } from "@/components/mobile-tabbar";
 import { Sidebar } from "@/components/sidebar";
 import { Topbar } from "@/components/topbar";
 import { listCompanies, listNiches } from "@/lib/services";
@@ -87,7 +88,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 <span className="font-mono font-semibold">npm run db:migrate</span>.
               </div>
             )}
-            <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-4 sm:px-5">{children}</main>
+            <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-4 pb-24 sm:px-5 lg:pb-4">{children}</main>
+            <MobileTabBar />
           </div>
         </div>
       </body>

@@ -7,13 +7,10 @@ import {
   Building2,
   ChevronDown,
   Layers,
-  LayoutDashboard,
   LogOut,
   Plus,
   Search,
   Spade,
-  SquareKanban,
-  Target,
   UserCog,
   UserRound,
 } from "lucide-react";
@@ -154,21 +151,6 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
             ⌘K
           </kbd>
         </form>
-
-        <nav className="ml-auto flex items-center gap-1 lg:hidden" aria-label="Navegação principal">
-          <a href="/dashboard" className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800">
-            <LayoutDashboard className="h-4 w-4" aria-hidden />Painel
-          </a>
-          <a href="/pipeline" className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800">
-            <SquareKanban className="h-4 w-4" aria-hidden />Pipeline
-          </a>
-          <a href="/niches" className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800">
-            <Target className="h-4 w-4" aria-hidden />Nichos
-          </a>
-          <a href="/companies" className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800">
-            <Building2 className="h-4 w-4" aria-hidden />Empresas
-          </a>
-        </nav>
 
         {canCreateLead && (
           <Link href="/leads/novo" className="btn-primary-native min-h-9 shrink-0 px-3.5 text-[13px]" aria-label="Novo lead">
