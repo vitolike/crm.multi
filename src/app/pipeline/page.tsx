@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SquareKanban } from "lucide-react";
 import { DbErrorPanel } from "@/components/db-error";
 import { PipelineBoard, type PipelineLead } from "@/components/pipeline-board";
 import { DEFAULT_STAGES, type Stage } from "@/db/schema";
@@ -69,8 +70,13 @@ export default async function PipelinePage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Pipeline</h1>
-          <p className="mt-1 text-sm text-zinc-500">
+          <h1 className="flex items-center gap-3 text-2xl font-bold tracking-tight">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/30 bg-amber-400/10 text-amber-300">
+              <SquareKanban className="h-5 w-5" aria-hidden />
+            </span>
+            Pipeline
+          </h1>
+          <p className="mt-1 text-sm text-zinc-400">
             Arraste os cards para mudar a etapa. Use o seletor do topo para focar em uma empresa/nicho.
           </p>
         </div>
@@ -78,9 +84,9 @@ export default async function PipelinePage() {
       </div>
 
       {boardLeads.length === 0 ? (
-        <div className="card-panel p-8 text-center text-sm text-zinc-500">
+        <div className="card-panel p-8 text-center text-sm text-zinc-400">
           Nenhum lead neste escopo.{" "}
-          <Link href="/leads/novo" className="font-medium text-blue-700 underline">Criar o primeiro lead</Link>
+          <Link href="/leads/novo" className="font-medium text-amber-300 underline">Criar o primeiro lead</Link>
         </div>
       ) : (
         <PipelineBoard stages={stages} leads={boardLeads} />

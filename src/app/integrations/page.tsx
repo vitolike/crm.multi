@@ -1,3 +1,4 @@
+import { Code2, KeyRound, Layers, ListChecks, ListFilter, Plug2, Zap } from "lucide-react";
 import { DbErrorPanel } from "@/components/db-error";
 import { listCompanies, listNiches } from "@/lib/services";
 
@@ -5,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 function CodeBlock({ children }: { children: string }) {
   return (
-    <pre className="scroll-thin mt-3 overflow-x-auto rounded-2xl bg-zinc-950 p-4 text-xs leading-relaxed text-zinc-100">
+    <pre className="scroll-thin mt-3 overflow-x-auto rounded-2xl border border-zinc-800 bg-[#070a08] p-4 text-xs leading-relaxed text-zinc-100">
       {children}
     </pre>
   );
@@ -43,15 +44,22 @@ export default async function IntegrationsPage() {
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Integrações / API</h1>
-        <p className="mt-1 text-sm text-zinc-500">
+        <h1 className="flex items-center gap-3 text-2xl font-bold tracking-tight">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/30 bg-amber-400/10 text-amber-300">
+            <Plug2 className="h-5 w-5" aria-hidden />
+          </span>
+          Integrações / API
+        </h1>
+        <p className="mt-1 text-sm text-zinc-400">
           API REST para ingestão de leads e eventos (webhooks, landing pages, plataforma iGaming, afiliados).
         </p>
       </div>
 
       <section className="card-panel p-5 sm:p-6">
-        <h2 className="text-base font-bold">Autenticação (API Key)</h2>
-        <p className="mt-2 text-sm text-zinc-600">
+        <h2 className="flex items-center gap-2 text-base font-bold">
+          <KeyRound className="h-4 w-4 text-amber-300" aria-hidden /> Autenticação (API Key)
+        </h2>
+        <p className="mt-2 text-sm text-zinc-300">
           Envie a chave em <span className="font-mono">Authorization: Bearer &lt;chave&gt;</span> ou{" "}
           <span className="font-mono">X-API-Key: &lt;chave&gt;</span>. Chaves são declaradas na variável{" "}
           <span className="font-mono">CRM_API_KEYS</span> (separadas por vírgula) ou gravadas na tabela{" "}
@@ -63,8 +71,10 @@ INTEGRATION_COMPANY_ID=${companyId}`}</CodeBlock>
       </section>
 
       <section className="card-panel p-5 sm:p-6">
-        <h2 className="text-base font-bold">Criar/atualizar lead iGaming (curl)</h2>
-        <p className="mt-2 text-sm text-zinc-600">
+        <h2 className="flex items-center gap-2 text-base font-bold">
+          <Zap className="h-4 w-4 text-amber-300" aria-hidden /> Criar/atualizar lead iGaming (curl)
+        </h2>
+        <p className="mt-2 text-sm text-zinc-300">
           O <span className="font-mono">POST /api/v1/leads</span> faz <strong>upsert</strong>: se já existir lead
           nesta empresa com o mesmo CPF, e-mail ou documento, ele é atualizado (201 criado · 200 atualizado ·
           campo <span className="font-mono">action</span> na resposta). Dados de iGaming vão em{" "}
@@ -93,7 +103,7 @@ INTEGRATION_COMPANY_ID=${companyId}`}</CodeBlock>
       "utm_campaign": "cassino-sp"
     }
   }'`}</CodeBlock>
-        <p className="mt-3 text-sm text-zinc-600">
+        <p className="mt-3 text-sm text-zinc-300">
           IDs reais deste ambiente — empresa: <span className="font-mono text-xs break-all">{demoCompany?.name ?? "—"} ({companyId})</span>;
           nicho iGaming: <span className="font-mono text-xs break-all">{igaming?.name ?? "—"} ({nicheId})</span>.
           Consulte <span className="font-mono">GET /api/v1/companies</span> e <span className="font-mono">GET /api/v1/niches</span> para os valores atuais.
@@ -101,13 +111,17 @@ INTEGRATION_COMPANY_ID=${companyId}`}</CodeBlock>
       </section>
 
       <section className="card-panel p-5 sm:p-6">
-        <h2 className="text-base font-bold">Listar leads</h2>
+        <h2 className="flex items-center gap-2 text-base font-bold">
+          <ListFilter className="h-4 w-4 text-amber-300" aria-hidden /> Listar leads
+        </h2>
         <CodeBlock>{`curl "http://localhost/api/v1/leads?status=primeiro_deposito&limit=50&page=1" \\
   -H "Authorization: Bearer $CRM_API_KEY"`}</CodeBlock>
       </section>
 
       <section className="card-panel p-5 sm:p-6">
-        <h2 className="text-base font-bold">Lote (batch)</h2>
+        <h2 className="flex items-center gap-2 text-base font-bold">
+          <Layers className="h-4 w-4 text-amber-300" aria-hidden /> Lote (batch)
+        </h2>
         <CodeBlock>{`curl -X POST http://localhost/api/v1/leads/batch \\
   -H "Authorization: Bearer $CRM_API_KEY" \\
   -H "Content-Type: application/json" \\
@@ -115,23 +129,25 @@ INTEGRATION_COMPANY_ID=${companyId}`}</CodeBlock>
       </section>
 
       <section className="card-panel overflow-hidden">
-        <h2 className="px-5 pt-5 text-base font-bold">Endpoints</h2>
-        <p className="px-5 pb-3 text-sm text-zinc-500">Respostas padronizadas: <span className="font-mono">{"{ success: true, data }"}</span> ou <span className="font-mono">{"{ success: false, error: { code, message, details } }"}</span>.</p>
+        <h2 className="flex items-center gap-2 px-5 pt-5 text-base font-bold">
+          <ListChecks className="h-4 w-4 text-amber-300" aria-hidden /> Endpoints
+        </h2>
+        <p className="px-5 pb-3 text-sm text-zinc-400">Respostas padronizadas: <span className="font-mono">{"{ success: true, data }"}</span> ou <span className="font-mono">{"{ success: false, error: { code, message, details } }"}</span>.</p>
         <div className="scroll-thin overflow-x-auto">
           <table className="w-full min-w-[620px] text-sm">
             <thead>
-              <tr className="border-y border-zinc-200 bg-zinc-50 text-left text-xs tracking-wide text-zinc-500 uppercase">
+              <tr className="border-y border-zinc-800 bg-zinc-800/50 text-left text-xs tracking-wide text-zinc-400 uppercase">
                 <th className="px-5 py-2.5 font-semibold">Método</th>
                 <th className="px-5 py-2.5 font-semibold">Rota</th>
                 <th className="px-5 py-2.5 font-semibold">Descrição</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100">
+            <tbody className="divide-y divide-zinc-800">
               {endpoints.map(([method, route, desc]) => (
-                <tr key={route} className="hover:bg-zinc-50">
+                <tr key={route} className="hover:bg-zinc-800/70">
                   <td className="px-5 py-2.5 font-mono text-xs font-bold whitespace-nowrap">{method}</td>
                   <td className="px-5 py-2.5 font-mono text-xs break-all">{route}</td>
-                  <td className="px-5 py-2.5 text-zinc-600">{desc}</td>
+                  <td className="px-5 py-2.5 text-zinc-300">{desc}</td>
                 </tr>
               ))}
             </tbody>
@@ -140,7 +156,9 @@ INTEGRATION_COMPANY_ID=${companyId}`}</CodeBlock>
       </section>
 
       <section className="card-panel p-5 sm:p-6">
-        <h2 className="text-base font-bold">Exemplo em Node.js (fetch)</h2>
+        <h2 className="flex items-center gap-2 text-base font-bold">
+          <Code2 className="h-4 w-4 text-amber-300" aria-hidden /> Exemplo em Node.js (fetch)
+        </h2>
         <CodeBlock>{`const res = await fetch("http://localhost/api/v1/leads", {
   method: "POST",
   headers: {

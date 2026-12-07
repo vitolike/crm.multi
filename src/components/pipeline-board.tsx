@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Chip, ChipLabel } from "@heroui/react";
+import { GripVertical, Inbox } from "lucide-react";
 import type { Stage } from "@/db/schema";
 import { updateLeadStatusAction } from "@/app/actions";
 
@@ -56,7 +57,7 @@ export function PipelineBoard({ stages, leads: initialLeads }: PipelineBoardProp
   return (
     <div>
       {error && (
-        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+        <div className="mb-4 rounded-xl border border-red-400/30 bg-red-400/10 px-4 py-3 text-sm text-red-300">{error}</div>
       )}
       <div className="scroll-thin flex gap-4 overflow-x-auto pb-4">
         {stages.map((stage) => {
@@ -73,13 +74,13 @@ export function PipelineBoard({ stages, leads: initialLeads }: PipelineBoardProp
                 e.preventDefault();
                 void dropOn(stage.key);
               }}
-              className={`w-72 shrink-0 rounded-2xl border bg-zinc-50 p-3 transition ${
-                overStage === stage.key ? "border-blue-400 ring-2 ring-blue-500/30" : "border-zinc-200"
+              className={`w-72 shrink-0 rounded-2xl border border-[#24352b] bg-[#0d1410] p-3 transition ${
+                overStage === stage.key ? "!border-amber-400 ring-2 ring-amber-400/30" : ""
               }`}
               aria-label={stage.label}
             >
               <header className="mb-3 flex items-center justify-between px-1">
-                <h3 className="flex items-center gap-2 text-sm font-bold text-zinc-800">
+                <h3 className="flex items-center gap-2 text-sm font-bold text-zinc-100">
                   <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: stage.color ?? "#71717a" }} />
                   {stage.label}
                 </h3>
@@ -102,23 +103,27 @@ export function PipelineBoard({ stages, leads: initialLeads }: PipelineBoardProp
                       setDragId(null);
                       setOverStage(null);
                     }}
-                    className={`cursor-grab rounded-xl border border-zinc-200 bg-white p-3 shadow-sm transition hover:shadow active:cursor-grabbing ${
+                    className={`cursor-grab rounded-xl border border-[#2a3f34] bg-[#18231e] p-3 transition hover:border-amber-400/40 hover:bg-[#1f2d26] active:cursor-grabbing ${
                       dragId === lead.id ? "opacity-50" : ""
                     } ${savingId === lead.id ? "animate-pulse" : ""}`}
                   >
-                    <Link href={`/leads/${lead.id}`} className="text-sm font-semibold text-zinc-900 hover:text-blue-700 hover:underline">
-                      {lead.name}
-                    </Link>
-                    <p className="mt-1 truncate text-xs text-zinc-500">{lead.email ?? lead.phone ?? "—"}</p>
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500">
-                      <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 font-medium">{lead.nicheName}</span>
-                      <span className="rounded-md bg-zinc-100 px-1.5 py-0.5">{lead.companyName}</span>
-                      <span className="rounded-md bg-zinc-100 px-1.5 py-0.5">score {lead.score}</span>
+                    <div className="flex items-start justify-between gap-2">
+                      <Link href={`/leads/${lead.id}`} className="text-sm font-semibold text-zinc-50 hover:text-amber-200 hover:underline">
+                        {lead.name}
+                      </Link>
+                      <GripVertical className="mt-0.5 h-4 w-4 shrink-0 text-zinc-600" aria-hidden />
+                    </div>
+                    <p className="mt-1 truncate text-xs text-zinc-400">{lead.email ?? lead.phone ?? "—"}</p>
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
+                      <span className="rounded-md bg-zinc-800 px-1.5 py-0.5 font-medium">{lead.nicheName}</span>
+                      <span className="rounded-md bg-zinc-800 px-1.5 py-0.5">{lead.companyName}</span>
+                      <span className="rounded-md bg-zinc-800 px-1.5 py-0.5">score {lead.score}</span>
                     </div>
                   </article>
                 ))}
                 {columnLeads.length === 0 && (
-                  <p className="rounded-xl border border-dashed border-zinc-300 px-3 py-6 text-center text-xs text-zinc-400">
+                  <p className="flex flex-col items-center gap-1.5 rounded-xl border border-dashed border-zinc-700 px-3 py-6 text-center text-xs text-zinc-400">
+                    <Inbox className="h-5 w-5 text-zinc-600" aria-hidden />
                     Arraste cards para cá
                   </p>
                 )}
@@ -127,7 +132,7 @@ export function PipelineBoard({ stages, leads: initialLeads }: PipelineBoardProp
           );
         })}
       </div>
-      <p className="text-xs text-zinc-500">Arraste um card entre colunas para mudar a etapa (salvo automaticamente).</p>
+      <p className="text-xs text-zinc-400">Arraste um card entre colunas para mudar a etapa (salvo automaticamente).</p>
     </div>
   );
 }

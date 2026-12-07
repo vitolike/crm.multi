@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Plus } from "lucide-react";
+import { Eye, Inbox, Mail, Phone, Plus, Users } from "lucide-react";
 import { DbErrorPanel } from "@/components/db-error";
 import { StatusChip } from "@/components/status-chip";
 import { formatDate, initials, maskCpf } from "@/lib/format";
@@ -66,8 +66,13 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Leads</h1>
-          <p className="mt-1 text-sm text-zinc-500">
+          <h1 className="flex items-center gap-3 text-2xl font-bold tracking-tight">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/30 bg-amber-400/10 text-amber-300">
+              <Users className="h-5 w-5" aria-hidden />
+            </span>
+            Leads
+          </h1>
+          <p className="mt-1 text-sm text-zinc-400">
             {data.total} registro(s) · página {data.page} de {data.pages}
           </p>
         </div>
@@ -122,7 +127,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
         <div className="scroll-thin overflow-x-auto">
           <table className="w-full min-w-[820px] text-sm">
             <thead>
-              <tr className="border-b border-zinc-200 bg-zinc-50 text-left text-xs tracking-wide text-zinc-500 uppercase">
+              <tr className="border-b border-zinc-800 bg-zinc-800/50 text-left text-xs tracking-wide text-zinc-400 uppercase">
                 <th className="px-4 py-3 font-semibold">Lead</th>
                 <th className="px-4 py-3 font-semibold">Contato</th>
                 <th className="px-4 py-3 font-semibold">Empresa / Nicho</th>
@@ -133,38 +138,45 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
                 <th className="px-4 py-3" />
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100">
+            <tbody className="divide-y divide-zinc-800">
               {data.items.map((lead) => (
-                <tr key={lead.id} className="hover:bg-zinc-50">
+                <tr key={lead.id} className="hover:bg-zinc-800/70">
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-3">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-100 text-xs font-bold text-blue-800">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-400/15 text-xs font-bold text-amber-200">
                         {initials(lead.name)}
                       </span>
                       <div className="min-w-0">
-                        <Link href={`/leads/${lead.id}`} className="font-medium text-zinc-900 hover:text-blue-700 hover:underline">
+                        <Link href={`/leads/${lead.id}`} className="font-medium text-zinc-50 hover:text-amber-200 hover:underline">
                           {lead.name}
                         </Link>
-                        <p className="text-xs text-zinc-500">CPF {maskCpf(lead.cpf)}</p>
+                        <p className="text-xs text-zinc-400">CPF {maskCpf(lead.cpf)}</p>
                       </div>
                     </div>
                   </td>
                   <td className="px-4 py-3">
-                    <p className="truncate">{lead.email ?? "—"}</p>
-                    <p className="text-xs text-zinc-500">{lead.phone ?? "—"}</p>
+                    <p className="flex max-w-56 items-center gap-1.5 truncate">
+                      <Mail className="h-3.5 w-3.5 shrink-0 text-zinc-500" aria-hidden />
+                      <span className="truncate">{lead.email ?? "—"}</span>
+                    </p>
+                    <p className="mt-0.5 flex items-center gap-1.5 text-xs text-zinc-400">
+                      <Phone className="h-3.5 w-3.5 shrink-0 text-zinc-500" aria-hidden />
+                      {lead.phone ?? "—"}
+                    </p>
                   </td>
                   <td className="px-4 py-3">
                     <p>{companyName.get(lead.companyId) ?? "—"}</p>
-                    <p className="text-xs text-zinc-500">{nicheById.get(lead.nicheId)?.name ?? "—"}</p>
+                    <p className="text-xs text-zinc-400">{nicheById.get(lead.nicheId)?.name ?? "—"}</p>
                   </td>
                   <td className="px-4 py-3">
                     <StatusChip status={lead.status} stages={nicheById.get(lead.nicheId)?.stages} />
                   </td>
-                  <td className="px-4 py-3 text-zinc-600">{lead.source}</td>
+                  <td className="px-4 py-3 text-zinc-300">{lead.source}</td>
                   <td className="px-4 py-3 font-medium">{lead.score}</td>
-                  <td className="px-4 py-3 text-zinc-500">{formatDate(lead.lastActivityAt)}</td>
+                  <td className="px-4 py-3 text-zinc-400">{formatDate(lead.lastActivityAt)}</td>
                   <td className="px-4 py-3 text-right">
-                    <Link href={`/leads/${lead.id}`} className="font-medium text-blue-700 hover:underline">
+                    <Link href={`/leads/${lead.id}`} className="inline-flex items-center gap-1.5 font-medium text-amber-300 hover:text-amber-200 hover:underline">
+                      <Eye className="h-4 w-4" aria-hidden />
                       Detalhes
                     </Link>
                   </td>
@@ -172,9 +184,14 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
               ))}
               {data.items.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="px-4 py-12 text-center text-zinc-500">
-                    Nenhum lead encontrado com os filtros.{" "}
-                    <Link href="/leads/novo" className="font-medium text-blue-700 underline">Criar lead</Link>
+                  <td colSpan={8} className="px-4 py-12 text-center text-zinc-400">
+                    <span className="flex flex-col items-center gap-2">
+                      <Inbox className="h-8 w-8 text-zinc-600" aria-hidden />
+                      <span>
+                        Nenhum lead encontrado com os filtros.{" "}
+                        <Link href="/leads/novo" className="font-medium text-amber-300 underline">Criar lead</Link>
+                      </span>
+                    </span>
                   </td>
                 </tr>
               )}
@@ -184,7 +201,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
       </div>
 
       <div className="flex items-center justify-between text-sm">
-        <span className="text-zinc-500">
+        <span className="text-zinc-400">
           Página {data.page} de {data.pages}
         </span>
         <div className="flex gap-2">

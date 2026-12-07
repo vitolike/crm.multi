@@ -2,6 +2,7 @@
 
 import { useActionState, useMemo, useState } from "react";
 import { Alert, AlertContent, AlertDescription, AlertIndicator, AlertTitle, Button, Input, Label, TextField } from "@heroui/react";
+import { Save, Shapes } from "lucide-react";
 import type { Company, CustomField, Lead, Niche } from "@/db/schema";
 import { createLeadAction, updateLeadAction, type FormState } from "@/app/actions";
 import { formatMetadataValue } from "@/lib/format";
@@ -132,8 +133,9 @@ export function LeadForm({ companies, niches, initial, defaultCompanyId, default
       </div>
 
       {customFields.length > 0 && (
-        <fieldset className="rounded-2xl border border-dashed border-zinc-300 p-4">
-          <legend className="px-2 text-xs font-bold tracking-wide text-zinc-500 uppercase">
+        <fieldset className="rounded-2xl border border-dashed border-zinc-700 p-4">
+          <legend className="px-2 text-xs font-bold tracking-wide text-zinc-400 uppercase">
+            <Shapes className="mr-1.5 inline h-3.5 w-3.5 -translate-y-px text-amber-300" aria-hidden />
             Campos do nicho {niche?.name}
           </legend>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -141,13 +143,13 @@ export function LeadForm({ companies, niches, initial, defaultCompanyId, default
               const current = initial?.metadata?.[field.key];
               if (field.type === "boolean") {
                 return (
-                  <label key={field.key} className="flex items-center gap-3 rounded-xl bg-zinc-50 px-3 py-2.5 text-sm">
+                  <label key={field.key} className="flex items-center gap-3 rounded-xl bg-zinc-800/50 px-3 py-2.5 text-sm">
                     <input
                       type="checkbox"
                       name={`metadata_${field.key}`}
                       value="true"
                       defaultChecked={current === true}
-                      className="h-4 w-4 accent-blue-600"
+                      className="h-4 w-4 accent-amber-400"
                     />
                     <span>
                       {field.label}
@@ -206,7 +208,7 @@ export function LeadForm({ companies, niches, initial, defaultCompanyId, default
         />
       </div>
 
-      <p className="text-xs text-zinc-500">
+      <p className="text-xs text-zinc-400">
         Deduplicação: se já existir lead nesta empresa com o mesmo CPF, e-mail ou documento,
         ele será atualizado em vez de duplicado. Campos específicos do nicho são salvos em
         <span className="font-mono"> metadata</span> (JSONB).
@@ -214,6 +216,7 @@ export function LeadForm({ companies, niches, initial, defaultCompanyId, default
 
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" variant="primary" isDisabled={pending}>
+          <Save className="h-4 w-4" aria-hidden />
           {pending ? "Salvando…" : isEdit ? "Salvar alterações" : "Criar lead"}
         </Button>
         <a href={isEdit ? `/leads/${initial!.id}` : "/leads"} className="btn-ghost-native">

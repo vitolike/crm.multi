@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@heroui/react/card";
 import { Chip, ChipLabel } from "@heroui/react/chip";
-import { ArrowRight, Building2, Target, Trophy, Users } from "lucide-react";
+import { ArrowRight, Building2, CircleAlert, LayoutDashboard, Target, Trophy, Users } from "lucide-react";
 import { DbErrorPanel } from "@/components/db-error";
 import { StatusChip } from "@/components/status-chip";
 import { formatDate } from "@/lib/format";
@@ -40,8 +40,13 @@ export default async function DashboardPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Dashboard</h1>
-          <p className="mt-1 text-sm text-zinc-500">
+          <h1 className="flex items-center gap-3 text-2xl font-bold tracking-tight">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/30 bg-amber-400/10 text-amber-300">
+              <LayoutDashboard className="h-5 w-5" aria-hidden />
+            </span>
+            Dashboard
+          </h1>
+          <p className="mt-1 text-sm text-zinc-400">
             Visão geral dos leads por empresa e nicho
             {scope.companyId || scope.nicheId ? " (escopo do seletor do topo aplicado)" : ""}.
           </p>
@@ -55,10 +60,11 @@ export default async function DashboardPage() {
       </div>
 
       {stats.total === 0 && (
-        <div className="card-panel p-5 text-sm text-zinc-600">
-          Nenhum lead ainda neste escopo. Crie um lead manualmente, importe pela API
-          (<Link href="/integrations" className="font-medium text-blue-700 underline">ver exemplos</Link>) ou
-          rode o seed com leads de demonstração (<span className="font-mono">npm run db:migrate</span>).
+        <div className="card-panel flex items-start gap-3 p-5 text-sm text-zinc-300">
+          <CircleAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" aria-hidden />
+          <span>Nenhum lead ainda neste escopo. Crie um lead manualmente, importe pela API
+          (<Link href="/integrations" className="font-medium text-amber-300 underline">ver exemplos</Link>) ou
+          rode o seed com leads de demonstração (<span className="font-mono">npm run db:migrate</span>).</span>
         </div>
       )}
 
@@ -68,12 +74,12 @@ export default async function DashboardPage() {
             <CardHeader>
               <div className="flex items-center justify-between">
                 <CardDescription>{label}</CardDescription>
-                <Icon className="h-5 w-5 text-blue-600" aria-hidden />
+                <Icon className="h-5 w-5 text-amber-400" aria-hidden />
               </div>
             </CardHeader>
             <CardContent>
-              <p className="text-3xl font-bold">{value}</p>
-              <p className="mt-1 text-xs text-zinc-500">{hint}</p>
+              <p className="font-display text-3xl font-bold tabular-nums">{value}</p>
+              <p className="mt-1 text-xs text-zinc-400">{hint}</p>
             </CardContent>
           </Card>
         ))}
@@ -87,16 +93,16 @@ export default async function DashboardPage() {
           </CardHeader>
           <CardContent>
             {stats.recent.length === 0 ? (
-              <p className="py-6 text-center text-sm text-zinc-500">Sem leads recentes.</p>
+              <p className="py-6 text-center text-sm text-zinc-400">Sem leads recentes.</p>
             ) : (
-              <ul className="divide-y divide-zinc-100">
+              <ul className="divide-y divide-zinc-800">
                 {stats.recent.map((lead) => (
                   <li key={lead.id} className="flex flex-wrap items-center gap-3 py-3">
                     <div className="min-w-0 flex-1">
-                      <Link href={`/leads/${lead.id}`} className="font-medium text-zinc-900 hover:text-blue-700 hover:underline">
+                      <Link href={`/leads/${lead.id}`} className="font-medium text-zinc-50 hover:text-amber-200 hover:underline">
                         {lead.name}
                       </Link>
-                      <p className="truncate text-xs text-zinc-500">
+                      <p className="truncate text-xs text-zinc-400">
                         {lead.email ?? "—"} · {companyName.get(lead.companyId) ?? ""} · {nicheById.get(lead.nicheId)?.name ?? ""}
                       </p>
                     </div>
@@ -116,7 +122,7 @@ export default async function DashboardPage() {
             </CardHeader>
             <CardContent>
               {stats.byStatus.length === 0 ? (
-                <p className="text-sm text-zinc-500">Sem dados.</p>
+                <p className="text-sm text-zinc-400">Sem dados.</p>
               ) : (
                 <ul className="space-y-2">
                   {stats.byStatus.map((row) => (
@@ -138,18 +144,18 @@ export default async function DashboardPage() {
             </CardHeader>
             <CardContent>
               {stats.byNiche.length === 0 ? (
-                <p className="text-sm text-zinc-500">Sem dados.</p>
+                <p className="text-sm text-zinc-400">Sem dados.</p>
               ) : (
                 <ul className="space-y-3">
                   {stats.byNiche.map((row) => (
                     <li key={row.nicheId} className="text-sm">
                       <div className="mb-1 flex justify-between">
                         <span className="font-medium">{row.name}</span>
-                        <span className="text-zinc-500">{row.value}</span>
+                        <span className="text-zinc-400">{row.value}</span>
                       </div>
-                      <div className="h-2 overflow-hidden rounded-full bg-zinc-100">
+                      <div className="h-2 overflow-hidden rounded-full bg-zinc-800">
                         <div
-                          className="h-full rounded-full bg-blue-600"
+                          className="h-full rounded-full bg-amber-400"
                           style={{ width: `${stats.total ? Math.max(4, Math.round((row.value / stats.total) * 100)) : 0}%` }}
                         />
                       </div>

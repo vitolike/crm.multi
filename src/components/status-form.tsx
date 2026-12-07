@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import { ArrowRight } from "lucide-react";
 import type { Stage } from "@/db/schema";
 import { updateLeadStatusFormAction, type FormState } from "@/app/actions";
 
@@ -19,10 +20,10 @@ export function StatusForm({ leadId, currentStatus, stages }: { leadId: string; 
           ))}
         </select>
         <button type="submit" disabled={pending} className="btn-primary-native shrink-0">
-          {pending ? "…" : "Mover"}
+          {pending ? "…" : (<>Mover <ArrowRight className="h-4 w-4" aria-hidden /></>)}
         </button>
       </div>
-      {state.error && <p className="text-xs text-red-600">{state.error}</p>}
+      {state.error && <p className="text-xs text-red-400">{state.error}</p>}
     </form>
   );
 }

@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { Alert, AlertContent, AlertDescription, AlertIndicator, AlertTitle, Button, Input, Label, TextField } from "@heroui/react";
+import { Save } from "lucide-react";
 import type { Company, Niche } from "@/db/schema";
 import { createCompanyAction, updateCompanyAction, type FormState } from "@/app/actions";
 
@@ -61,17 +62,17 @@ export function CompanyForm({ niches, initial, initialNicheIds = [] }: CompanyFo
       <fieldset>
         <legend className="field-label">Nichos da empresa</legend>
         {niches.length === 0 ? (
-          <p className="text-sm text-zinc-500">Cadastre um nicho primeiro.</p>
+          <p className="text-sm text-zinc-400">Cadastre um nicho primeiro.</p>
         ) : (
           <div className="grid gap-2 sm:grid-cols-2">
             {niches.map((niche) => (
-              <label key={niche.id} className="flex items-center gap-3 rounded-xl bg-zinc-50 px-3 py-2.5 text-sm">
+              <label key={niche.id} className="flex items-center gap-3 rounded-xl bg-zinc-800/50 px-3 py-2.5 text-sm">
                 <input
                   type="checkbox"
                   name="niche_ids"
                   value={niche.id}
                   defaultChecked={initialNicheIds.includes(niche.id)}
-                  className="h-4 w-4 accent-blue-600"
+                  className="h-4 w-4 accent-amber-400"
                 />
                 {niche.name}
               </label>
@@ -81,6 +82,7 @@ export function CompanyForm({ niches, initial, initialNicheIds = [] }: CompanyFo
       </fieldset>
 
       <Button type="submit" variant="primary" isDisabled={pending}>
+        <Save className="h-4 w-4" aria-hidden />
         {pending ? "Salvando…" : isEdit ? "Salvar empresa" : "Criar empresa"}
       </Button>
     </form>

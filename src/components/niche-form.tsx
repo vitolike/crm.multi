@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { Alert, AlertContent, AlertDescription, AlertIndicator, AlertTitle, Button, Input, Label, TextField } from "@heroui/react";
+import { Save } from "lucide-react";
 import type { Niche } from "@/db/schema";
 import { createNicheAction, updateNicheAction, type FormState } from "@/app/actions";
 
@@ -51,7 +52,7 @@ export function NicheForm({ initial }: { initial?: Niche }) {
           <input id="niche_color" name="color" type="text" defaultValue={initial?.color ?? "#2563eb"} className="field-input font-mono" />
         </div>
         <label className="flex items-end gap-3 pb-2 text-sm">
-          <input type="checkbox" name="is_active" value="true" defaultChecked={initial ? initial.isActive : true} className="h-4 w-4 accent-blue-600" />
+          <input type="checkbox" name="is_active" value="true" defaultChecked={initial ? initial.isActive : true} className="h-4 w-4 accent-amber-400" />
           Nicho ativo
         </label>
       </div>
@@ -71,10 +72,11 @@ export function NicheForm({ initial }: { initial?: Niche }) {
           className="field-input font-mono text-xs"
           placeholder={`[{"key":"player_id","label":"Player ID","type":"text"},{"key":"primeiro_deposito","label":"Primeiro depósito","type":"boolean"},{"key":"vip_tier","label":"VIP","type":"select","options":["bronze","silver","gold"]}]`}
         />
-        <p className="mt-1 text-xs text-zinc-500">Tipos: text, number, boolean, date, select (com options).</p>
+        <p className="mt-1 text-xs text-zinc-400">Tipos: text, number, boolean, date, select (com options).</p>
       </div>
 
       <Button type="submit" variant="primary" isDisabled={pending}>
+        <Save className="h-4 w-4" aria-hidden />
         {pending ? "Salvando…" : isEdit ? "Salvar nicho" : "Criar nicho"}
       </Button>
     </form>
