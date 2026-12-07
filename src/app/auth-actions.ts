@@ -206,3 +206,70 @@ export async function toggleUserActiveAction(fd: FormData): Promise<void> {
   revalidatePath("/settings/users");
   redirect("/settings/users");
 }
+
+const USER_ROLES_SET = new Set(["admin", "operator", "viewer"]);
+
+async function assertLastAdminProtected(targetId: string, nextRole: string) {
+  const rows = await db.select().from(users).where(eq(users.id, targetId)).limit(1);
+  const target = rows[0];
+  if (!target || target.role !== "admin" || nextRole === "admin") return;
+  const admins = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.role, "admin"), eq(users.isActive, true)));
+  if (admins.length <= 1) {
+    throw new AppError(422, "last_admin", "Este é o único administrador ativo; não pode ser rebaixado.");
+  }
+}
+
+/** Edita nome/perfil/empresa de um usuario (form simples da lista). */
+export async function updateUserAction(fd: FormData): Promise<void> {
+  const me = await requireRole(["admin"]).catch(() => null);
+  const id = fd.get("user_id");
+  if (!me || typeof id !== "string" || !id) redirect("/dashboard");
+
+  const name = String(fd.get("name") ?? "").trim();
+  const role = String(fd.get("role") ?? "");
+  const companyRaw = String(fd.get("company_id") ?? "");
+  const companyId = companyRaw === "" ? null : companyRaw;
+
+  const fail = (msg: string) => redirect(`/settings/users?error=${encodeURIComponent(msg)}`);
+  if (name.length < 2) fail("Nome muito curto.");
+  if (!USER_ROLES_SET.has(role)) fail("Perfil inválido.");
+  if (id === me.id && role !== "admin") fail("Você não pode rebaixar a própria conta.");
+
+  try {
+    await assertLastAdminProtected(id, role);
+    if (companyId) {
+      const found = await db.select({ id: companies.id }).from(companies).where(eq(companies.id, companyId)).limit(1);
+      if (!found[0]) fail("Empresa selecionada não existe.");
+    }
+    await db
+      .update(users)
+      .set({ name, role: role as "admin" | "operator" | "viewer", companyId, updatedAt: new Date() })
+      .where(eq(users.id, id));
+  } catch (err) {
+    if (err instanceof AppError) fail(err.message);
+    throw err;
+  }
+  revalidatePath("/settings/users");
+  revalidatePath("/", "layout");
+  redirect("/settings/users?updated=1");
+}
+
+/** Redefine a senha de um usuario (admin). */
+export async function resetUserPasswordAction(fd: FormData): Promise<void> {
+  const me = await requireRole(["admin"]).catch(() => null);
+  const id = fd.get("user_id");
+  const password = String(fd.get("new_password") ?? "");
+  if (!me || typeof id !== "string" || !id) redirect("/dashboard");
+  if (password.length < 8) {
+    redirect(`/settings/users?error=${encodeURIComponent("A nova senha precisa de ao menos 8 caracteres.")}`);
+  }
+  await db
+    .update(users)
+    .set({ passwordHash: hashPassword(password), updatedAt: new Date() })
+    .where(eq(users.id, id));
+  revalidatePath("/settings/users");
+  redirect("/settings/users?password=1");
+}

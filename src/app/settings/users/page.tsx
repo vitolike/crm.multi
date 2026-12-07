@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { desc, eq } from "drizzle-orm";
-import { Ban, CheckCircle2, ShieldCheck, UserCog } from "lucide-react";
-import { toggleUserActiveAction } from "@/app/auth-actions";
+import { Ban, CheckCircle2, KeyRound, Pencil, ShieldCheck, UserCog } from "lucide-react";
+import { resetUserPasswordAction, toggleUserActiveAction, updateUserAction } from "@/app/auth-actions";
 import { DbErrorPanel } from "@/components/db-error";
 import { UserCreateForm } from "@/components/user-form";
 import { db } from "@/db/client";
@@ -34,7 +34,13 @@ export default async function UsersPage({
   }
 
   const companyName = new Map(companyRows.map((c) => [c.id, c.name]));
-  const notice = sp.created ? "Usuário criado." : null;
+  const notice = sp.created
+    ? "Usuário criado."
+    : sp.updated
+      ? "Usuário atualizado."
+      : sp.password
+        ? "Senha redefinida."
+        : null;
   const errorParam = typeof sp.error === "string" ? sp.error : null;
 
   return (
@@ -110,23 +116,64 @@ export default async function UsersPage({
                       <span className="rounded-full bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-400">desativado</span>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-4 py-3">
                     {u.id === me.id ? (
                       <span className="text-xs text-zinc-500">—</span>
                     ) : (
-                      <form action={toggleUserActiveAction}>
-                        <input type="hidden" name="user_id" value={u.id} />
-                        <button
-                          type="submit"
-                          className={u.isActive ? "btn-ghost-native !min-h-9 !px-3 text-red-300" : "btn-primary-native !min-h-9 !px-3"}
-                        >
-                          {u.isActive ? (
-                            <><Ban className="h-4 w-4" aria-hidden /> Desativar</>
-                          ) : (
-                            <><CheckCircle2 className="h-4 w-4" aria-hidden /> Ativar</>
-                          )}
-                        </button>
-                      </form>
+                      <div className="flex flex-col items-end gap-2">
+                        <form action={toggleUserActiveAction}>
+                          <input type="hidden" name="user_id" value={u.id} />
+                          <button
+                            type="submit"
+                            className={u.isActive ? "btn-ghost-native !min-h-9 !px-3 text-red-300" : "btn-primary-native !min-h-9 !px-3"}
+                          >
+                            {u.isActive ? (
+                              <><Ban className="h-4 w-4" aria-hidden /> Desativar</>
+                            ) : (
+                              <><CheckCircle2 className="h-4 w-4" aria-hidden /> Ativar</>
+                            )}
+                          </button>
+                        </form>
+                        <details className="w-64">
+                          <summary className="btn-ghost-native !min-h-9 cursor-pointer !px-3">
+                            <Pencil className="h-4 w-4 text-blue-300" aria-hidden /> Editar
+                          </summary>
+                          <div className="mt-2 space-y-3 rounded-xl border border-zinc-800 bg-white/[0.03] p-3">
+                            <form action={updateUserAction} className="space-y-2">
+                              <input type="hidden" name="user_id" value={u.id} />
+                              <input name="name" defaultValue={u.name} required className="field-input !min-h-9" aria-label="Nome" />
+                              <select name="role" defaultValue={u.role} className="field-input !min-h-9" aria-label="Perfil">
+                                <option value="admin">Administrador</option>
+                                <option value="operator">Operador</option>
+                                <option value="viewer">Visualizador</option>
+                              </select>
+                              <select name="company_id" defaultValue={u.companyId ?? ""} className="field-input !min-h-9" aria-label="Empresa">
+                                <option value="">Todas as empresas</option>
+                                {companyRows.map((c) => (
+                                  <option key={c.id} value={c.id}>{c.name}</option>
+                                ))}
+                              </select>
+                              <button type="submit" className="btn-primary-native !min-h-9 w-full !px-3">Salvar</button>
+                            </form>
+                            <form action={resetUserPasswordAction} className="space-y-2 border-t border-zinc-800 pt-3">
+                              <input type="hidden" name="user_id" value={u.id} />
+                              <input
+                                name="new_password"
+                                type="password"
+                                required
+                                minLength={8}
+                                placeholder="Nova senha (mín. 8)"
+                                className="field-input !min-h-9"
+                                aria-label="Nova senha"
+                                autoComplete="new-password"
+                              />
+                              <button type="submit" className="btn-ghost-native !min-h-9 w-full !px-3">
+                                <KeyRound className="h-4 w-4 text-blue-300" aria-hidden /> Redefinir senha
+                              </button>
+                            </form>
+                          </div>
+                        </details>
+                      </div>
                     )}
                   </td>
                 </tr>
