@@ -62,7 +62,7 @@ function validateShape(providerId: string, config: Record<string, string>): stri
     if (value && field.key === "port" && (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 65535)) {
       return "Porta inválida (1–65535).";
     }
-    if (value && field.key === "senderId" && value.length > 11) {
+    if (providerId === "brevo" && value && field.key === "senderId" && value.length > 11) {
       return "O remetente SMS da Brevo tem no máximo 11 caracteres.";
     }
   }

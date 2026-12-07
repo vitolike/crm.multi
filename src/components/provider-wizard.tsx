@@ -96,7 +96,7 @@ export function ProviderWizard({
       if (value && key === "port" && (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 65535)) {
         errs[key] = "Porta inválida (1–65535).";
       }
-      if (value && key === "senderId" && value.length > 11) {
+      if (provider.id === "brevo" && value && key === "senderId" && value.length > 11) {
         errs[key] = "O remetente SMS tem no máximo 11 caracteres.";
       }
     }

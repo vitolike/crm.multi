@@ -107,6 +107,27 @@ export async function validateProviderCredentials(
           ? { ok: true, message: "Credenciais aceitas pela Twilio." }
           : { ok: false, message: `Twilio rejeitou as credenciais (${providerError(r.json, r.text, r.status)}).` };
       }
+      case "pushfy": {
+        if (!config.apiToken?.trim()) {
+          return { ok: false, message: "Informe o token de API da Pushfy." };
+        }
+        // GET /balance prova o token sem enviar mensagem (401 se inválido).
+        const r = await http("https://portal.pushfy.com/balance", {
+          headers: { Authorization: `Bearer ${config.apiToken.trim()}`, accept: "application/json" },
+        });
+        if (r.status !== 200) {
+          return { ok: false, message: `Pushfy rejeitou o token (${providerError(r.json, r.text, r.status)}).` };
+        }
+        const channels = r.json?.channels as { sms?: unknown } | undefined;
+        const saldo =
+          (typeof channels?.sms === "number" ? channels.sms : undefined) ??
+          (typeof r.json?.saldo === "string" && r.json.saldo ? r.json.saldo : undefined) ??
+          (typeof r.json?.balance === "number" ? r.json.balance : undefined);
+        return {
+          ok: true,
+          message: saldo != null ? `Token aceito pela Pushfy — saldo SMS: ${saldo}.` : "Token aceito pela Pushfy.",
+        };
+      }
       case "whatsapp-meta": {
         const version = config.apiVersion || "v21.0";
         const r = await http(

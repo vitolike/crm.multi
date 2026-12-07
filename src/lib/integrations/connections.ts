@@ -56,6 +56,8 @@ export function envConfigured(provider: ProviderDefinition): boolean {
       return Boolean(
         env("TWILIO_ACCOUNT_SID") && env("TWILIO_AUTH_TOKEN") && (env("TWILIO_FROM_NUMBER") || env("TWILIO_MESSAGING_SERVICE_SID")),
       );
+    case "pushfy":
+      return Boolean(env("PUSHFY_API_TOKEN") || env("PUSHFY_TOKEN"));
     case "whatsapp-meta":
       return Boolean(env("WHATSAPP_ACCESS_TOKEN") && env("WHATSAPP_PHONE_NUMBER_ID"));
     case "telegram-bot":
@@ -296,6 +298,11 @@ export function envSenderConfig(providerId: string): Record<string, string> {
         authToken: env("TWILIO_AUTH_TOKEN"),
         fromNumber: env("TWILIO_FROM_NUMBER"),
         messagingServiceSid: env("TWILIO_MESSAGING_SERVICE_SID"),
+      };
+    case "pushfy":
+      return {
+        apiToken: env("PUSHFY_API_TOKEN") || env("PUSHFY_TOKEN"),
+        senderId: env("PUSHFY_SENDER") || env("PUSHFY_FROM"),
       };
     case "whatsapp-meta":
       return {

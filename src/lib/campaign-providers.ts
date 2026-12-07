@@ -66,7 +66,8 @@ export function getChannelConfigStatus(): ChannelConfigStatus[] {
   const whatsappReal = Boolean(env("WHATSAPP_ACCESS_TOKEN") && env("WHATSAPP_PHONE_NUMBER_ID"));
   const smsReal = Boolean(
     (env("TWILIO_ACCOUNT_SID") && env("TWILIO_AUTH_TOKEN") && (env("TWILIO_FROM_NUMBER") || env("TWILIO_MESSAGING_SERVICE_SID"))) ||
-      env("BREVO_API_KEY"),
+      env("BREVO_API_KEY") ||
+      env("PUSHFY_API_TOKEN") || env("PUSHFY_TOKEN"),
   );
   const telegramReal = Boolean(env("TELEGRAM_BOT_TOKEN"));
 
@@ -256,6 +257,50 @@ async function sendTwilio(cfg: Cfg, input: ChannelSendInput): Promise<ChannelSen
   }
 }
 
+async function sendPushfy(cfg: Cfg, input: ChannelSendInput): Promise<ChannelSendResult> {
+  const provider = "pushfy";
+  try {
+    const token = (cfg.apiToken ?? "").trim();
+    if (!token) throw new Error("Token Pushfy ausente na conexão.");
+    const extId = `crm-${crypto.randomUUID()}`;
+    const message: Record<string, unknown> = {
+      destinations: [{ to: whatsappId(input.recipient) }],
+      text: input.body,
+      ext_id: extId,
+    };
+    if (cfg.senderId?.trim()) message.from = cfg.senderId.trim();
+    // Docs oficiais aceitam o token no header Bearer (recomendado) e também
+    // no corpo ({ token, messages }) — enviamos os dois por compatibilidade.
+    const json = await postJson(
+      "https://portal.pushfy.com/webapi",
+      { token, messages: [message] },
+      { Authorization: `Bearer ${token}`, accept: "application/json" },
+    );
+    // 200 { accepted, queued } (OpenAPI) ou array de itens aceitos (docs de
+    // envio múltiplo). accepted=0 = número inválido ignorado pela Pushfy.
+    const accepted =
+      typeof json?.accepted === "number"
+        ? json.accepted
+        : typeof json?.queued === "number"
+          ? json.queued
+          : Array.isArray(json)
+            ? json.length
+            : null;
+    if (accepted === 0) {
+      throw new Error("Pushfy não aceitou a mensagem (accepted=0) — número inválido ou sem rota/saldo para o destino.");
+    }
+    const itemId =
+      (typeof json?.id === "string" && json.id) ||
+      (typeof json?.messageId === "string" && json.messageId) ||
+      (Array.isArray(json) && typeof (json[0] as { id?: unknown })?.id === "string"
+        ? ((json[0] as { id: string }).id as string)
+        : null);
+    return { ok: true, provider, providerMessageId: itemId ?? extId, error: null };
+  } catch (err) {
+    return failure(provider, err);
+  }
+}
+
 async function sendWhatsappMeta(cfg: Cfg, input: ChannelSendInput): Promise<ChannelSendResult> {
   const provider = "meta-whatsapp";
   try {
@@ -307,6 +352,7 @@ async function sendViaSender(sender: ResolvedSender, input: ChannelSendInput): P
     case "smtp": return sendSmtp(sender.config, input);
     case "brevo": return sendBrevo(sender.config, input);
     case "twilio": return sendTwilio(sender.config, input);
+    case "pushfy": return sendPushfy(sender.config, input);
     case "whatsapp-meta": return sendWhatsappMeta(sender.config, input);
     case "telegram-bot": return sendTelegramBot(sender.config, input);
     default: return failure(sender.providerId, new Error("Provedor não suportado para envio"));
@@ -372,6 +418,7 @@ async function sendLegacy(input: ChannelSendInput): Promise<ChannelSendResult> {
         return sendTwilio(envSenderConfig("twilio"), input);
       }
       if (env("BREVO_API_KEY")) return sendBrevo(envSenderConfig("brevo"), input);
+      if (env("PUSHFY_API_TOKEN") || env("PUSHFY_TOKEN")) return sendPushfy(envSenderConfig("pushfy"), input);
       if (env("SMS_WEBHOOK_URL")) {
         return sendGenericWebhook("sms", env("SMS_WEBHOOK_URL"), "SMS_WEBHOOK_SECRET", {
           to: normalizePhoneE164(input.recipient),

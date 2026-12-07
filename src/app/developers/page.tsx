@@ -169,7 +169,7 @@ INTEGRATION_COMPANY_ID=${demoCompanyId}`}</CodeBlock>
           <span className="font-mono">{"{{player_id}}"}</span> (metadata do lead) etc. A audiência sai dos leads
           (empresa/nicho/etapa/origem/busca/score). O provedor de cada canal é o conectado para a empresa
           no catálogo em <a className="text-sky-300 underline" href="/integrations">Integrações</a> (ou, em legado, o
-          configurado no <span className="font-mono">.env</span> do servidor: SMTP/Resend/SES, Meta, Twilio/Brevo,
+          configurado no <span className="font-mono">.env</span> do servidor: SMTP/Resend/SES, Meta, Twilio/Brevo/Pushfy,
           Telegram Bot). Sem provedor conectado, a entrega é registrada como <strong>simulada</strong>.
         </p>
         <CodeBlock>{`# 1) Criar campanha (WhatsApp + e-mail) agendada

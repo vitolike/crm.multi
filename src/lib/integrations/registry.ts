@@ -254,6 +254,36 @@ export const PROVIDERS: ProviderDefinition[] = [
     ],
   },
   {
+    id: "pushfy",
+    name: "Pushfy",
+    channel: "sms",
+    initials: "Pf",
+    color: "#6d28d9",
+    logoUrl: null,
+    shortDescription: "SMS via API da Pushfy (POST /webapi), com token Bearer, remetente opcional e saldo consultável.",
+    aliases: ["pushfy", "pushsfy", "push fy"],
+    docsUrl: "https://portal.pushfy.com/docs/#/pt/product-sms",
+    consoleUrl: "https://portal.pushfy.com/v2/",
+    envKeys: ["PUSHFY_API_TOKEN"],
+    fields: [
+      {
+        key: "apiToken", label: "Token de API", type: "password", required: true, secret: true,
+        placeholder: "Seu token Pushfy",
+        help: "No painel Pushfy, em API & Tokens, gere um token (um por integração facilita revogar). Enviamos como Authorization: Bearer. Fica criptografado no banco.",
+      },
+      {
+        key: "senderId", label: "Remetente (from)", type: "text",
+        placeholder: "SUAEMPRESA",
+        help: "Opcional — nome ou número exibido ao destinatário. Vazio usa o remetente padrão da rota na Pushfy.",
+      },
+    ],
+    wizardSteps: [
+      { id: "credentials", title: "Credenciais", description: "Token de API da Pushfy.", fields: ["apiToken"] },
+      { id: "sender", title: "Remetente", description: "Identificador (from) que aparece no SMS — opcional.", fields: ["senderId"] },
+      { id: "review", title: "Validar e conectar", description: "Consultamos o saldo SMS (GET /balance) para provar o token, sem enviar mensagem.", fields: [] },
+    ],
+  },
+  {
     id: "whatsapp-meta",
     name: "WhatsApp Meta",
     channel: "whatsapp",
