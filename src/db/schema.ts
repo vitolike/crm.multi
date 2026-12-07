@@ -181,8 +181,8 @@ export type User = typeof users.$inferSelect;
 export const DEFAULT_STAGES: Stage[] = [
   { key: "novo", label: "Novo", color: "#2563eb" },
   { key: "contato", label: "Em contato", color: "#d97706" },
-  { key: "qualificado", label: "Qualificado", color: "#059669" },
-  { key: "proposta", label: "Proposta", color: "#7c3aed" },
-  { key: "ganho", label: "Ganho", color: "#16a34a" },
+  { key: "qualificado", label: "Qualificado", color: "#38bdf8" },
+  { key: "proposta", label: "Proposta", color: "#6366f1" },
+  { key: "ganho", label: "Ganho", color: "#2563eb" },
   { key: "perdido", label: "Perdido", color: "#dc2626" },
 ];

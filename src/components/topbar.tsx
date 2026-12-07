@@ -58,24 +58,24 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
   const canCreateLead = user?.role === "admin" || user?.role === "operator";
 
   return (
-    <header className="sticky top-0 z-30 border-b border-[#1e2c25] bg-[#0b100e]/85 backdrop-blur">
+    <header className="sticky top-0 z-30 border-b border-[#16233c] bg-[#05080f]/85 backdrop-blur">
       <div className="flex flex-wrap items-center gap-3 px-4 py-3 sm:px-6">
         {/* Mobile logo */}
         <div className="flex items-center gap-2 lg:hidden">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-400 text-zinc-950">
-            <Spade className="h-4 w-4 fill-zinc-950" aria-hidden />
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white">
+            <Spade className="h-4 w-4 fill-white" aria-hidden />
           </div>
           <span className="font-display text-sm font-bold tracking-wide">CRM Multi</span>
         </div>
 
         {user?.companyId ? (
-          <span className="flex min-h-11 items-center gap-2 rounded-xl border border-zinc-700 bg-[#0d1410] px-3 text-xs font-semibold text-zinc-200">
-            <Building2 className="h-3.5 w-3.5 text-amber-400" aria-hidden />
+          <span className="flex min-h-11 items-center gap-2 rounded-xl border border-zinc-700 bg-[#070d18] px-3 text-xs font-semibold text-zinc-200">
+            <Building2 className="h-3.5 w-3.5 text-blue-400" aria-hidden />
             {user.companyName ?? "Minha empresa"}
           </span>
         ) : (
         <label className="flex items-center gap-2 text-xs font-semibold text-zinc-400">
-          <Building2 className="h-3.5 w-3.5 text-amber-400" aria-hidden />
+          <Building2 className="h-3.5 w-3.5 text-blue-400" aria-hidden />
           Empresa
           <select
             className="field-input !w-auto !py-1.5"
@@ -97,7 +97,7 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
         )}
 
         <label className="flex items-center gap-2 text-xs font-semibold text-zinc-400">
-          <Layers className="h-3.5 w-3.5 text-amber-400" aria-hidden />
+          <Layers className="h-3.5 w-3.5 text-blue-400" aria-hidden />
           Nicho
           <select
             className="field-input !w-auto !py-1.5"
@@ -153,10 +153,10 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
         {user && (
           <details className="relative">
             <summary
-              className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl border border-zinc-700 bg-[#18231e] pr-2.5 pl-1.5 transition hover:bg-[#1f2d26] [&::-webkit-details-marker]:hidden"
+              className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl border border-zinc-700 bg-[#111a2e] pr-2.5 pl-1.5 transition hover:bg-[#16233c] [&::-webkit-details-marker]:hidden"
               aria-label={`Conta de ${user.name}`}
             >
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-400 text-xs font-bold text-zinc-950">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white">
                 {initials(user.name)}
               </span>
               <span className="hidden max-w-32 truncate text-sm font-medium md:block">{user.name}</span>
@@ -166,7 +166,7 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
               <div className="border-b border-zinc-800 px-3 py-2.5">
                 <p className="truncate text-sm font-semibold text-zinc-50">{user.name}</p>
                 <p className="truncate text-xs text-zinc-400">{user.email}</p>
-                <p className="mt-1 text-xs font-medium text-amber-300">
+                <p className="mt-1 text-xs font-medium text-blue-300">
                   {ROLE_LABELS[user.role]}
                   {user.companyName ? ` · ${user.companyName}` : ""}
                 </p>
@@ -176,7 +176,7 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
                 onClick={closeDetails}
                 className="mt-1 flex min-h-11 items-center gap-2.5 rounded-lg px-3 text-sm text-zinc-200 hover:bg-zinc-800"
               >
-                <UserRound className="h-4 w-4 text-amber-300" aria-hidden /> Meu perfil
+                <UserRound className="h-4 w-4 text-blue-300" aria-hidden /> Meu perfil
               </Link>
               {user.role === "admin" && (
                 <Link
@@ -184,7 +184,7 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
                   onClick={closeDetails}
                   className="flex min-h-11 items-center gap-2.5 rounded-lg px-3 text-sm text-zinc-200 hover:bg-zinc-800"
                 >
-                  <UserCog className="h-4 w-4 text-amber-300" aria-hidden /> Usuários
+                  <UserCog className="h-4 w-4 text-blue-300" aria-hidden /> Usuários
                 </Link>
               )}
               <form action={logoutAction}>

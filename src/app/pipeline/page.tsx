@@ -71,7 +71,7 @@ export default async function PipelinePage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-3 text-2xl font-bold tracking-tight">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/30 bg-amber-400/10 text-amber-300">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/30 bg-blue-500/10 text-blue-300">
               <SquareKanban className="h-5 w-5" aria-hidden />
             </span>
             Pipeline
@@ -86,7 +86,7 @@ export default async function PipelinePage() {
       {boardLeads.length === 0 ? (
         <div className="card-panel p-8 text-center text-sm text-zinc-400">
           Nenhum lead neste escopo.{" "}
-          <Link href="/leads/novo" className="font-medium text-amber-300 underline">Criar o primeiro lead</Link>
+          <Link href="/leads/novo" className="font-medium text-blue-300 underline">Criar o primeiro lead</Link>
         </div>
       ) : (
         <PipelineBoard stages={stages} leads={boardLeads} canEdit={scope.role !== "viewer"} />

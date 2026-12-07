@@ -31,7 +31,7 @@ export default async function CompaniesPage({
     <div className="mx-auto max-w-5xl space-y-5">
       <div>
         <h1 className="flex items-center gap-3 text-2xl font-bold tracking-tight">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/30 bg-amber-400/10 text-amber-300">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/30 bg-blue-500/10 text-blue-300">
             <Building2 className="h-5 w-5" aria-hidden />
           </span>
           Empresas
@@ -41,7 +41,7 @@ export default async function CompaniesPage({
         </p>
       </div>
 
-      {notice && <div className="rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-4 py-3 text-sm text-emerald-300">{notice}</div>}
+      {notice && <div className="rounded-xl border border-sky-400/30 bg-sky-400/10 px-4 py-3 text-sm text-sky-300">{notice}</div>}
       {errorParam && <div className="rounded-xl border border-red-400/30 bg-red-400/10 px-4 py-3 text-sm text-red-300">{errorParam}</div>}
 
       {isAdmin && (
@@ -64,7 +64,7 @@ export default async function CompaniesPage({
               </div>
               <span
                 className={`rounded-full px-2.5 py-1 text-xs font-medium ${
-                  company.status === "active" ? "bg-emerald-400/15 text-emerald-300" : "bg-zinc-800 text-zinc-300"
+                  company.status === "active" ? "bg-sky-400/15 text-sky-300" : "bg-zinc-800 text-zinc-300"
                 }`}
               >
                 {company.status === "active" ? "ativa" : company.status}
@@ -75,7 +75,7 @@ export default async function CompaniesPage({
 
             <div className="mt-3 flex flex-wrap gap-1.5">
               {nicheIds.map((id) => (
-                <span key={id} className="rounded-full bg-amber-400/10 px-2.5 py-1 text-xs font-medium text-amber-200">
+                <span key={id} className="rounded-full bg-blue-500/10 px-2.5 py-1 text-xs font-medium text-blue-200">
                   {nicheName.get(id) ?? id}
                 </span>
               ))}
@@ -84,7 +84,7 @@ export default async function CompaniesPage({
 
             {isAdmin && (
             <details className="mt-4 border-t border-zinc-800 pt-3">
-              <summary className="flex cursor-pointer items-center gap-2 text-sm font-medium text-amber-300">
+              <summary className="flex cursor-pointer items-center gap-2 text-sm font-medium text-blue-300">
                 <Pencil className="h-4 w-4" aria-hidden /> Editar / excluir
               </summary>
               <div className="mt-4">

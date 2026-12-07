@@ -55,7 +55,7 @@ export default async function ProfilePage({
     <div className="mx-auto max-w-3xl space-y-5">
       <div>
         <h1 className="flex items-center gap-3 text-2xl font-bold tracking-tight">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/30 bg-amber-400/10 text-amber-300">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/30 bg-blue-500/10 text-blue-300">
             <UserRound className="h-5 w-5" aria-hidden />
           </span>
           Meu perfil
@@ -64,18 +64,18 @@ export default async function ProfilePage({
       </div>
 
       {notice && (
-        <div className="rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-4 py-3 text-sm text-emerald-300">{notice}</div>
+        <div className="rounded-xl border border-sky-400/30 bg-sky-400/10 px-4 py-3 text-sm text-sky-300">{notice}</div>
       )}
 
       <section className="card-panel p-5 sm:p-6">
         <div className="flex flex-wrap items-center gap-4">
-          <span className="flex h-14 w-14 items-center justify-center rounded-full bg-amber-400 font-display text-lg font-bold text-zinc-950">
+          <span className="flex h-14 w-14 items-center justify-center rounded-full bg-blue-600 font-display text-lg font-bold text-white">
             {initials(user.name)}
           </span>
           <div>
             <h2 className="text-lg font-bold">{user.name}</h2>
             <p className="flex items-center gap-1.5 text-sm text-zinc-400">
-              <ShieldCheck className="h-4 w-4 text-amber-300" aria-hidden />
+              <ShieldCheck className="h-4 w-4 text-blue-300" aria-hidden />
               {ROLE_LABELS[user.role]}
               {companyName ? ` · ${companyName}` : " · todas as empresas"}
             </p>
@@ -98,7 +98,7 @@ export default async function ProfilePage({
 
       <section className="card-panel p-5 sm:p-6">
         <h2 className="mb-4 flex items-center gap-2 text-base font-bold">
-          <KeyRound className="h-4 w-4 text-amber-300" aria-hidden /> Alterar senha
+          <KeyRound className="h-4 w-4 text-blue-300" aria-hidden /> Alterar senha
         </h2>
         <ChangePasswordForm />
       </section>

@@ -25,7 +25,7 @@ export default async function NovoLeadPage() {
     <div className="mx-auto max-w-3xl space-y-5">
       <div>
         <h1 className="flex items-center gap-3 text-2xl font-bold tracking-tight">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/30 bg-amber-400/10 text-amber-300">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/30 bg-blue-500/10 text-blue-300">
             <UserPlus className="h-5 w-5" aria-hidden />
           </span>
           Novo lead

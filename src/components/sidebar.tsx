@@ -27,10 +27,10 @@ const items = [
 export function Sidebar({ isAdmin = false }: { isAdmin?: boolean }) {
   const pathname = usePathname();
   return (
-    <aside className="flex w-60 shrink-0 flex-col border-r border-[#1e2c25] bg-[#0b100e] text-zinc-100 max-lg:hidden">
+    <aside className="flex w-60 shrink-0 flex-col border-r border-[#16233c] bg-[#05080f] text-zinc-100 max-lg:hidden">
       <div className="flex items-center gap-3 px-5 py-5">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-400 text-zinc-950 shadow-[0_0_24px_rgb(227_179_65/0.25)]">
-          <Spade className="h-5 w-5 fill-zinc-950" aria-hidden />
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white shadow-[0_0_24px_rgb(227_179_65/0.25)]">
+          <Spade className="h-5 w-5 fill-white" aria-hidden />
         </div>
         <div>
           <p className="font-display text-[15px] font-bold tracking-wide text-zinc-50">CRM Multi</p>
@@ -64,7 +64,7 @@ export function Sidebar({ isAdmin = false }: { isAdmin?: boolean }) {
       </nav>
 
       <div className="px-5 py-4 text-[11px] leading-relaxed text-zinc-400">
-        Foco inicial: <span className="font-semibold text-amber-300">iGaming</span>
+        Foco inicial: <span className="font-semibold text-blue-300">iGaming</span>
         <br />
         <span className="inline-flex items-center gap-1.5">
           <Database className="h-3 w-3" aria-hidden />

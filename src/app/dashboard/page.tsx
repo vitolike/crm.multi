@@ -41,7 +41,7 @@ export default async function DashboardPage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-3 text-2xl font-bold tracking-tight">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/30 bg-amber-400/10 text-amber-300">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/30 bg-blue-500/10 text-blue-300">
               <LayoutDashboard className="h-5 w-5" aria-hidden />
             </span>
             Dashboard
@@ -61,9 +61,9 @@ export default async function DashboardPage() {
 
       {stats.total === 0 && (
         <div className="card-panel flex items-start gap-3 p-5 text-sm text-zinc-300">
-          <CircleAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" aria-hidden />
+          <CircleAlert className="mt-0.5 h-5 w-5 shrink-0 text-blue-300" aria-hidden />
           <span>Nenhum lead ainda neste escopo. Crie um lead manualmente, importe pela API
-          (<Link href="/integrations" className="font-medium text-amber-300 underline">ver exemplos</Link>) ou
+          (<Link href="/integrations" className="font-medium text-blue-300 underline">ver exemplos</Link>) ou
           rode o seed com leads de demonstração (<span className="font-mono">npm run db:migrate</span>).</span>
         </div>
       )}
@@ -74,7 +74,7 @@ export default async function DashboardPage() {
             <CardHeader>
               <div className="flex items-center justify-between">
                 <CardDescription>{label}</CardDescription>
-                <Icon className="h-5 w-5 text-amber-400" aria-hidden />
+                <Icon className="h-5 w-5 text-blue-400" aria-hidden />
               </div>
             </CardHeader>
             <CardContent>
@@ -99,7 +99,7 @@ export default async function DashboardPage() {
                 {stats.recent.map((lead) => (
                   <li key={lead.id} className="flex flex-wrap items-center gap-3 py-3">
                     <div className="min-w-0 flex-1">
-                      <Link href={`/leads/${lead.id}`} className="font-medium text-zinc-50 hover:text-amber-200 hover:underline">
+                      <Link href={`/leads/${lead.id}`} className="font-medium text-zinc-50 hover:text-blue-200 hover:underline">
                         {lead.name}
                       </Link>
                       <p className="truncate text-xs text-zinc-400">
@@ -155,7 +155,7 @@ export default async function DashboardPage() {
                       </div>
                       <div className="h-2 overflow-hidden rounded-full bg-zinc-800">
                         <div
-                          className="h-full rounded-full bg-amber-400"
+                          className="h-full rounded-full bg-blue-600"
                           style={{ width: `${stats.total ? Math.max(4, Math.round((row.value / stats.total) * 100)) : 0}%` }}
                         />
                       </div>

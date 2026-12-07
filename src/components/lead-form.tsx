@@ -135,7 +135,7 @@ export function LeadForm({ companies, niches, initial, defaultCompanyId, default
       {customFields.length > 0 && (
         <fieldset className="rounded-2xl border border-dashed border-zinc-700 p-4">
           <legend className="px-2 text-xs font-bold tracking-wide text-zinc-400 uppercase">
-            <Shapes className="mr-1.5 inline h-3.5 w-3.5 -translate-y-px text-amber-300" aria-hidden />
+            <Shapes className="mr-1.5 inline h-3.5 w-3.5 -translate-y-px text-blue-300" aria-hidden />
             Campos do nicho {niche?.name}
           </legend>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -149,7 +149,7 @@ export function LeadForm({ companies, niches, initial, defaultCompanyId, default
                       name={`metadata_${field.key}`}
                       value="true"
                       defaultChecked={current === true}
-                      className="h-4 w-4 accent-amber-400"
+                      className="h-4 w-4 accent-blue-500"
                     />
                     <span>
                       {field.label}

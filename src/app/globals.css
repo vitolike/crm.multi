@@ -10,49 +10,49 @@
   /* Chakra Petch via next/font (--font-chakra definida no <html>) */
   --font-display: var(--font-chakra), "Chakra Petch", ui-sans-system, sans-serif;
 
-  --color-felt: #0b100e;
-  --color-panel: #121a16;
-  --color-raised: #18231e;
-  --color-line: #24352b;
-  --color-gold: #e3b341;
-  --color-gold-soft: #f2c94c;
+  --color-night: #05080f;
+  --color-panel: #0b1220;
+  --color-raised: #111a2e;
+  --color-line: #1e2a44;
 }
 
 /*
- * Tema escuro HeroUI v3 (.dark no <html>) retintado para a paleta "feltro & chip":
- * superficies verde-feltro, acento dourado unico, bordas visiveis, texto >= 4.5:1.
+ * Tema escuro HeroUI v3 (.dark no <html>) em azul/preto:
+ * superficies azul-noite, acento azul unico, bordas visiveis, texto >= 4.5:1.
  */
 .dark {
   color-scheme: dark;
-  --background: #0b100e;
-  --foreground: #eaf3ee;
-  --surface: #121a16;
-  --surface-foreground: #eaf3ee;
-  --surface-secondary: #18231e;
-  --surface-secondary-foreground: #eaf3ee;
-  --surface-tertiary: #1f2d26;
-  --surface-tertiary-foreground: #eaf3ee;
-  --overlay: #18231e;
-  --overlay-foreground: #eaf3ee;
-  --muted: #a8bfb2;
-  --default: #223129;
-  --default-foreground: #eaf3ee;
-  --field-background: #0d1410;
-  --field-foreground: #eaf3ee;
-  --field-placeholder: #7d9387;
-  --accent: #e3b341;
-  --accent-foreground: #241a02;
-  --border: #2a3f34;
-  --separator: #1e2c25;
-  --focus: #e3b341;
-  --link: #f2c94c;
-  --scrollbar-thumb: rgb(234 243 238 / 0.18);
+  --background: #05080f;
+  --foreground: #e6eef9;
+  --surface: #0b1220;
+  --surface-foreground: #e6eef9;
+  --surface-secondary: #111a2e;
+  --surface-secondary-foreground: #e6eef9;
+  --surface-tertiary: #16233c;
+  --surface-tertiary-foreground: #e6eef9;
+  --overlay: #111a2e;
+  --overlay-foreground: #e6eef9;
+  --muted: #9fb2d0;
+  --default: #1b2947;
+  --default-foreground: #e6eef9;
+  --field-background: #070d18;
+  --field-foreground: #e6eef9;
+  --field-placeholder: #7288ab;
+  --accent: #2f7cf6;
+  --accent-foreground: #ffffff;
+  --success: #38bdf8;
+  --success-foreground: #04121f;
+  --border: #22345a;
+  --separator: #16233c;
+  --focus: #5b9bff;
+  --link: #93c5fd;
+  --scrollbar-thumb: rgb(230 238 249 / 0.18);
 }
 
 body {
-  @apply bg-[#0b100e] text-zinc-100 antialiased;
-  /* pool de luz discreto sobre a mesa de feltro */
-  background-image: radial-gradient(1100px 480px at 82% -12%, rgb(227 179 65 / 0.07), transparent 65%);
+  @apply bg-[#05080f] text-zinc-100 antialiased;
+  /* brilho azul discreto sobre o fundo preto-azulado */
+  background-image: radial-gradient(1100px 480px at 82% -12%, rgb(47 124 246 / 0.09), transparent 65%);
   background-attachment: fixed;
 }
 
@@ -62,7 +62,7 @@ h2 {
   letter-spacing: 0.01em;
 }
 
-/* Foco visivel dourado em elementos nativos (HeroUI cuida dos proprios) */
+/* Foco visivel azul em elementos nativos (HeroUI cuida dos proprios) */
 a:focus-visible,
 button:focus-visible,
 select:focus-visible,
@@ -70,7 +70,7 @@ summary:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 [tabindex]:focus-visible {
-  outline: 2px solid #e3b341;
+  outline: 2px solid #5b9bff;
   outline-offset: 2px;
 }
 
@@ -79,19 +79,19 @@ textarea:focus-visible,
     @apply mb-1.5 block text-xs font-semibold tracking-wide text-zinc-400 uppercase;
   }
   .field-input {
-    @apply min-h-11 w-full rounded-xl border border-zinc-700 bg-[#0d1410] px-3 py-2 text-sm text-zinc-100 shadow-none transition outline-none placeholder:text-zinc-500 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/30;
+    @apply min-h-11 w-full rounded-xl border border-zinc-700 bg-[#070d18] px-3 py-2 text-sm text-zinc-100 shadow-none transition outline-none placeholder:text-zinc-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30;
   }
   .field-input:disabled {
     @apply bg-zinc-800 text-zinc-500;
   }
   .card-panel {
-    @apply rounded-2xl border border-zinc-800 bg-[#121a16];
+    @apply rounded-2xl border border-zinc-800 bg-[#0b1220];
   }
   .btn-primary-native {
-    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-2 text-sm font-bold text-zinc-950 shadow-none transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white shadow-none transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50;
   }
   .btn-ghost-native {
-    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-[#18231e] px-4 py-2 text-sm font-medium text-zinc-100 transition hover:bg-[#1f2d26] disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-[#111a2e] px-4 py-2 text-sm font-medium text-zinc-100 transition hover:bg-[#16233c] disabled:cursor-not-allowed disabled:opacity-50;
   }
   .btn-danger-native {
     @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-red-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-400 disabled:cursor-not-allowed disabled:opacity-50;
@@ -100,21 +100,21 @@ textarea:focus-visible,
     @apply flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-zinc-400 transition hover:bg-white/5 hover:text-zinc-50;
   }
   .link-nav-active {
-    @apply bg-amber-400/15 font-semibold text-amber-200 shadow-none;
+    @apply bg-blue-500/15 font-semibold text-blue-200 shadow-none;
   }
 }
 
 /* Scrollbar discreta nas areas horizontais (pipeline) */
 .scroll-thin {
   scrollbar-width: thin;
-  scrollbar-color: rgb(234 243 238 / 0.22) transparent;
+  scrollbar-color: rgb(230 238 249 / 0.22) transparent;
 }
 .scroll-thin::-webkit-scrollbar {
   height: 8px;
   width: 8px;
 }
 .scroll-thin::-webkit-scrollbar-thumb {
-  background: rgb(234 243 238 / 0.18);
+  background: rgb(230 238 249 / 0.18);
   border-radius: 999px;
 }
 .scroll-thin::-webkit-scrollbar-track {

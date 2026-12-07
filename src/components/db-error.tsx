@@ -13,7 +13,7 @@ export function DbErrorPanel() {
           </AlertDescription>
         </AlertContent>
       </Alert>
-      <pre className="scroll-thin mt-4 overflow-x-auto rounded-2xl border border-zinc-800 bg-[#070a08] p-4 text-xs text-zinc-100">
+      <pre className="scroll-thin mt-4 overflow-x-auto rounded-2xl border border-zinc-800 bg-[#04060b] p-4 text-xs text-zinc-100">
 {`# 1) Configure o ambiente (copie .env.example -> .env.local)
 DATABASE_URL=postgresql://adminapi:SENHA@149.56.78.74:5432/api
 CRM_API_KEYS=sua-chave-longa

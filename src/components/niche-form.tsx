@@ -14,7 +14,7 @@ export function NicheForm({ initial }: { initial?: Niche }) {
 
   const stagesText = initial?.stages?.length
     ? initial.stages.map((s) => `${s.key} | ${s.label}${s.color ? ` | ${s.color}` : ""}`).join("\n")
-    : "novo | Novo | #2563eb\ncontato | Em contato | #d97706\nqualificado | Qualificado | #059669\nganho | Ganho | #16a34a\nperdido | Perdido | #dc2626";
+    : "novo | Novo | #2563eb\ncontato | Em contato | #d97706\nqualificado | Qualificado | #38bdf8\nganho | Ganho | #2563eb\nperdido | Perdido | #dc2626";
   const customJson = initial ? JSON.stringify(initial.customFields ?? [], null, 2) : "";
 
   return (
@@ -52,7 +52,7 @@ export function NicheForm({ initial }: { initial?: Niche }) {
           <input id="niche_color" name="color" type="text" defaultValue={initial?.color ?? "#2563eb"} className="field-input font-mono" />
         </div>
         <label className="flex items-end gap-3 pb-2 text-sm">
-          <input type="checkbox" name="is_active" value="true" defaultChecked={initial ? initial.isActive : true} className="h-4 w-4 accent-amber-400" />
+          <input type="checkbox" name="is_active" value="true" defaultChecked={initial ? initial.isActive : true} className="h-4 w-4 accent-blue-500" />
           Nicho ativo
         </label>
       </div>

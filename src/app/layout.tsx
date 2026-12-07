@@ -87,7 +87,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               }
             />
             {!dbOk && (
-              <div className="border-b border-amber-400/30 bg-amber-400/10 px-4 py-2 text-sm text-amber-200 sm:px-6">
+              <div className="border-b border-blue-500/30 bg-blue-500/10 px-4 py-2 text-sm text-blue-200 sm:px-6">
                 Banco de dados indisponível — verifique <span className="font-mono">DATABASE_URL</span> e rode{" "}
                 <span className="font-mono font-semibold">npm run db:migrate</span>.
               </div>

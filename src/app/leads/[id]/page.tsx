@@ -50,11 +50,11 @@ export default async function LeadDetailPage({
     { label: "Nome", value: lead.name },
     {
       label: "E-mail",
-      value: lead.email ? <a className="text-amber-300 hover:underline" href={`mailto:${lead.email}`}>{lead.email}</a> : "—",
+      value: lead.email ? <a className="text-blue-300 hover:underline" href={`mailto:${lead.email}`}>{lead.email}</a> : "—",
     },
     {
       label: "Telefone",
-      value: lead.phone ? <a className="text-amber-300 hover:underline" href={`tel:${lead.phone}`}>{lead.phone}</a> : "—",
+      value: lead.phone ? <a className="text-blue-300 hover:underline" href={`tel:${lead.phone}`}>{lead.phone}</a> : "—",
     },
     { label: "CPF", value: maskCpf(lead.cpf) },
     { label: "Documento", value: lead.document ?? "—" },
@@ -67,12 +67,12 @@ export default async function LeadDetailPage({
 
   return (
     <div className="space-y-5">
-      <Link href="/leads" className="inline-flex items-center gap-1.5 text-sm font-medium text-amber-300 hover:underline">
+      <Link href="/leads" className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-300 hover:underline">
         <ArrowLeft className="h-4 w-4" aria-hidden /> Voltar para leads
       </Link>
 
       {notice && (
-        <div className="rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-4 py-3 text-sm text-emerald-300">{notice}</div>
+        <div className="rounded-xl border border-sky-400/30 bg-sky-400/10 px-4 py-3 text-sm text-sky-300">{notice}</div>
       )}
       {errorParam && (
         <div className="rounded-xl border border-red-400/30 bg-red-400/10 px-4 py-3 text-sm text-red-300">{errorParam}</div>
@@ -80,7 +80,7 @@ export default async function LeadDetailPage({
 
       <div className="card-panel p-5 sm:p-6">
         <div className="flex flex-wrap items-start gap-4">
-          <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-amber-400 font-display text-lg font-bold text-zinc-950">
+          <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-blue-600 font-display text-lg font-bold text-white">
             {initials(lead.name)}
           </span>
           <div className="min-w-0 flex-1">
@@ -107,7 +107,7 @@ export default async function LeadDetailPage({
         {(defs.length > 0 || extraMetaKeys.length > 0) && (
           <div className="mt-6 border-t border-zinc-800 pt-5">
             <h2 className="flex items-center gap-2 text-sm font-bold text-zinc-100">
-              <Tags className="h-4 w-4 text-amber-300" aria-hidden /> Campos do nicho (metadata)
+              <Tags className="h-4 w-4 text-blue-300" aria-hidden /> Campos do nicho (metadata)
             </h2>
             <dl className="mt-3 grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
               {defs.map((def) => (
@@ -129,7 +129,7 @@ export default async function LeadDetailPage({
         {lead.notes && (
           <div className="mt-6 border-t border-zinc-800 pt-5">
             <h2 className="flex items-center gap-2 text-sm font-bold text-zinc-100">
-              <NotebookPen className="h-4 w-4 text-amber-300" aria-hidden /> Observações
+              <NotebookPen className="h-4 w-4 text-blue-300" aria-hidden /> Observações
             </h2>
             <p className="mt-2 text-sm whitespace-pre-wrap text-zinc-200">{lead.notes}</p>
           </div>
@@ -141,7 +141,7 @@ export default async function LeadDetailPage({
           {canEdit && (
           <section className="card-panel p-5 sm:p-6">
             <h2 className="mb-4 flex items-center gap-2 text-base font-bold">
-              <PencilLine className="h-4 w-4 text-amber-300" aria-hidden /> Editar lead
+              <PencilLine className="h-4 w-4 text-blue-300" aria-hidden /> Editar lead
             </h2>
             <LeadForm companies={companies} niches={niches} initial={lead} />
           </section>
@@ -173,7 +173,7 @@ export default async function LeadDetailPage({
 
           <section className="card-panel p-5">
             <h2 className="mb-4 flex items-center gap-2 text-sm font-bold">
-              <History className="h-4 w-4 text-amber-300" aria-hidden /> Histórico / timeline
+              <History className="h-4 w-4 text-blue-300" aria-hidden /> Histórico / timeline
             </h2>
             {activities.length === 0 ? (
               <p className="text-sm text-zinc-400">Sem atividades registradas.</p>
@@ -181,7 +181,7 @@ export default async function LeadDetailPage({
               <ol className="space-y-4">
                 {activities.map((act) => (
                   <li key={act.id} className="relative pl-5">
-                    <span className="absolute top-1.5 left-0 h-2 w-2 rounded-full bg-amber-400/100" aria-hidden />
+                    <span className="absolute top-1.5 left-0 h-2 w-2 rounded-full bg-blue-500/100" aria-hidden />
                     <p className="text-sm font-medium text-zinc-50">{act.title}</p>
                     {act.description && <p className="mt-0.5 text-sm text-zinc-300">{act.description}</p>}
                     <p className="mt-0.5 text-xs text-zinc-400">

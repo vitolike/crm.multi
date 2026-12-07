@@ -11,14 +11,14 @@ INSERT INTO crm_multi.niches (slug, name, description, color, stages, custom_fie
 VALUES
 (
   'igaming', 'iGaming', 'Cassino online / operadores iGaming: aquisicao de players, afiliados, primeiro deposito e VIP.',
-  '#7c3aed',
+  '#6366F1',
   '[
     {"key":"novo","label":"Novo","color":"#2563eb"},
     {"key":"cadastro","label":"Cadastro incompleto","color":"#0891b2"},
     {"key":"kyc_pendente","label":"KYC pendente","color":"#d97706"},
-    {"key":"qualificado","label":"Qualificado","color":"#059669"},
-    {"key":"primeiro_deposito","label":"Primeiro deposito","color":"#16a34a"},
-    {"key":"ativo","label":"Ativo","color":"#15803d"},
+    {"key":"qualificado","label":"Qualificado","color":"#38BDF8"},
+    {"key":"primeiro_deposito","label":"Primeiro deposito","color":"#2563EB"},
+    {"key":"ativo","label":"Ativo","color":"#1D4ED8"},
     {"key":"risco","label":"Risco / churn","color":"#ea580c"},
     {"key":"perdido","label":"Perdido","color":"#dc2626"}
   ]'::jsonb,
@@ -34,13 +34,13 @@ VALUES
 ),
 (
   'apostas-esportivas', 'Apostas Esportivas', 'Sportsbooks: apostadores, ligas e mercados favoritos.',
-  '#059669',
+  '#38BDF8',
   '[
     {"key":"novo","label":"Novo","color":"#2563eb"},
     {"key":"contato","label":"Em contato","color":"#d97706"},
-    {"key":"qualificado","label":"Qualificado","color":"#059669"},
-    {"key":"primeiro_deposito","label":"Primeiro deposito","color":"#16a34a"},
-    {"key":"ativo","label":"Ativo","color":"#15803d"},
+    {"key":"qualificado","label":"Qualificado","color":"#38BDF8"},
+    {"key":"primeiro_deposito","label":"Primeiro deposito","color":"#2563EB"},
+    {"key":"ativo","label":"Ativo","color":"#1D4ED8"},
     {"key":"perdido","label":"Perdido","color":"#dc2626"}
   ]'::jsonb,
   '[
@@ -56,9 +56,9 @@ VALUES
   '[
     {"key":"novo","label":"Novo","color":"#2563eb"},
     {"key":"contato","label":"Em contato","color":"#d97706"},
-    {"key":"qualificado","label":"Qualificado","color":"#059669"},
-    {"key":"proposta","label":"Proposta","color":"#7c3aed"},
-    {"key":"ganho","label":"Ganho","color":"#16a34a"},
+    {"key":"qualificado","label":"Qualificado","color":"#38BDF8"},
+    {"key":"proposta","label":"Proposta","color":"#6366F1"},
+    {"key":"ganho","label":"Ganho","color":"#2563EB"},
     {"key":"perdido","label":"Perdido","color":"#dc2626"}
   ]'::jsonb,
   '[
@@ -72,8 +72,8 @@ VALUES
   '[
     {"key":"novo","label":"Novo","color":"#2563eb"},
     {"key":"contato","label":"Em contato","color":"#d97706"},
-    {"key":"agendado","label":"Agendado","color":"#7c3aed"},
-    {"key":"atendido","label":"Atendido","color":"#16a34a"},
+    {"key":"agendado","label":"Agendado","color":"#6366F1"},
+    {"key":"atendido","label":"Atendido","color":"#2563EB"},
     {"key":"perdido","label":"Perdido","color":"#dc2626"}
   ]'::jsonb,
   '[

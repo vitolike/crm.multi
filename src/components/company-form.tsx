@@ -72,7 +72,7 @@ export function CompanyForm({ niches, initial, initialNicheIds = [] }: CompanyFo
                   name="niche_ids"
                   value={niche.id}
                   defaultChecked={initialNicheIds.includes(niche.id)}
-                  className="h-4 w-4 accent-amber-400"
+                  className="h-4 w-4 accent-blue-500"
                 />
                 {niche.name}
               </label>

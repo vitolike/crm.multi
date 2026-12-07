@@ -67,7 +67,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-3 text-2xl font-bold tracking-tight">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/30 bg-amber-400/10 text-amber-300">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/30 bg-blue-500/10 text-blue-300">
               <Users className="h-5 w-5" aria-hidden />
             </span>
             Leads
@@ -145,11 +145,11 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
                 <tr key={lead.id} className="hover:bg-zinc-800/70">
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-3">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-400/15 text-xs font-bold text-amber-200">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-500/15 text-xs font-bold text-blue-200">
                         {initials(lead.name)}
                       </span>
                       <div className="min-w-0">
-                        <Link href={`/leads/${lead.id}`} className="font-medium text-zinc-50 hover:text-amber-200 hover:underline">
+                        <Link href={`/leads/${lead.id}`} className="font-medium text-zinc-50 hover:text-blue-200 hover:underline">
                           {lead.name}
                         </Link>
                         <p className="text-xs text-zinc-400">CPF {maskCpf(lead.cpf)}</p>
@@ -177,7 +177,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
                   <td className="px-4 py-3 font-medium">{lead.score}</td>
                   <td className="px-4 py-3 text-zinc-400">{formatDate(lead.lastActivityAt)}</td>
                   <td className="px-4 py-3 text-right">
-                    <Link href={`/leads/${lead.id}`} className="inline-flex items-center gap-1.5 font-medium text-amber-300 hover:text-amber-200 hover:underline">
+                    <Link href={`/leads/${lead.id}`} className="inline-flex items-center gap-1.5 font-medium text-blue-300 hover:text-blue-200 hover:underline">
                       <Eye className="h-4 w-4" aria-hidden />
                       Detalhes
                     </Link>
@@ -191,7 +191,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
                       <Inbox className="h-8 w-8 text-zinc-600" aria-hidden />
                       <span>
                         Nenhum lead encontrado com os filtros.{" "}
-                        <Link href="/leads/novo" className="font-medium text-amber-300 underline">Criar lead</Link>
+                        <Link href="/leads/novo" className="font-medium text-blue-300 underline">Criar lead</Link>
                       </span>
                     </span>
                   </td>

@@ -75,8 +75,8 @@ export function PipelineBoard({ stages, leads: initialLeads, canEdit = true }: P
                 e.preventDefault();
                 void dropOn(stage.key);
               }}
-              className={`w-72 shrink-0 rounded-2xl border border-[#24352b] bg-[#0d1410] p-3 transition ${
-                overStage === stage.key ? "!border-amber-400 ring-2 ring-amber-400/30" : ""
+              className={`w-72 shrink-0 rounded-2xl border border-[#1e2a44] bg-[#070d18] p-3 transition ${
+                overStage === stage.key ? "!border-blue-500 ring-2 ring-blue-500/30" : ""
               }`}
               aria-label={stage.label}
             >
@@ -104,12 +104,12 @@ export function PipelineBoard({ stages, leads: initialLeads, canEdit = true }: P
                       setDragId(null);
                       setOverStage(null);
                     }}
-                    className={`cursor-grab rounded-xl border border-[#2a3f34] bg-[#18231e] p-3 transition hover:border-amber-400/40 hover:bg-[#1f2d26] active:cursor-grabbing ${
+                    className={`cursor-grab rounded-xl border border-[#22345a] bg-[#111a2e] p-3 transition hover:border-blue-500/40 hover:bg-[#16233c] active:cursor-grabbing ${
                       dragId === lead.id ? "opacity-50" : ""
                     } ${savingId === lead.id ? "animate-pulse" : ""}`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <Link href={`/leads/${lead.id}`} className="text-sm font-semibold text-zinc-50 hover:text-amber-200 hover:underline">
+                      <Link href={`/leads/${lead.id}`} className="text-sm font-semibold text-zinc-50 hover:text-blue-200 hover:underline">
                         {lead.name}
                       </Link>
                       <GripVertical className="mt-0.5 h-4 w-4 shrink-0 text-zinc-600" aria-hidden />

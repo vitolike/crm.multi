@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 function CodeBlock({ children }: { children: string }) {
   return (
-    <pre className="scroll-thin mt-3 overflow-x-auto rounded-2xl border border-zinc-800 bg-[#070a08] p-4 text-xs leading-relaxed text-zinc-100">
+    <pre className="scroll-thin mt-3 overflow-x-auto rounded-2xl border border-zinc-800 bg-[#04060b] p-4 text-xs leading-relaxed text-zinc-100">
       {children}
     </pre>
   );
@@ -45,7 +45,7 @@ export default async function IntegrationsPage() {
     <div className="mx-auto max-w-4xl space-y-6">
       <div>
         <h1 className="flex items-center gap-3 text-2xl font-bold tracking-tight">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/30 bg-amber-400/10 text-amber-300">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/30 bg-blue-500/10 text-blue-300">
             <Plug2 className="h-5 w-5" aria-hidden />
           </span>
           Integrações / API
@@ -57,7 +57,7 @@ export default async function IntegrationsPage() {
 
       <section className="card-panel p-5 sm:p-6">
         <h2 className="flex items-center gap-2 text-base font-bold">
-          <KeyRound className="h-4 w-4 text-amber-300" aria-hidden /> Autenticação (API Key)
+          <KeyRound className="h-4 w-4 text-blue-300" aria-hidden /> Autenticação (API Key)
         </h2>
         <p className="mt-2 text-sm text-zinc-300">
           Envie a chave em <span className="font-mono">Authorization: Bearer &lt;chave&gt;</span> ou{" "}
@@ -72,7 +72,7 @@ INTEGRATION_COMPANY_ID=${companyId}`}</CodeBlock>
 
       <section className="card-panel p-5 sm:p-6">
         <h2 className="flex items-center gap-2 text-base font-bold">
-          <Zap className="h-4 w-4 text-amber-300" aria-hidden /> Criar/atualizar lead iGaming (curl)
+          <Zap className="h-4 w-4 text-blue-300" aria-hidden /> Criar/atualizar lead iGaming (curl)
         </h2>
         <p className="mt-2 text-sm text-zinc-300">
           O <span className="font-mono">POST /api/v1/leads</span> faz <strong>upsert</strong>: se já existir lead
@@ -112,7 +112,7 @@ INTEGRATION_COMPANY_ID=${companyId}`}</CodeBlock>
 
       <section className="card-panel p-5 sm:p-6">
         <h2 className="flex items-center gap-2 text-base font-bold">
-          <ListFilter className="h-4 w-4 text-amber-300" aria-hidden /> Listar leads
+          <ListFilter className="h-4 w-4 text-blue-300" aria-hidden /> Listar leads
         </h2>
         <CodeBlock>{`curl "http://localhost/api/v1/leads?status=primeiro_deposito&limit=50&page=1" \\
   -H "Authorization: Bearer $CRM_API_KEY"`}</CodeBlock>
@@ -120,7 +120,7 @@ INTEGRATION_COMPANY_ID=${companyId}`}</CodeBlock>
 
       <section className="card-panel p-5 sm:p-6">
         <h2 className="flex items-center gap-2 text-base font-bold">
-          <Layers className="h-4 w-4 text-amber-300" aria-hidden /> Lote (batch)
+          <Layers className="h-4 w-4 text-blue-300" aria-hidden /> Lote (batch)
         </h2>
         <CodeBlock>{`curl -X POST http://localhost/api/v1/leads/batch \\
   -H "Authorization: Bearer $CRM_API_KEY" \\
@@ -130,7 +130,7 @@ INTEGRATION_COMPANY_ID=${companyId}`}</CodeBlock>
 
       <section className="card-panel overflow-hidden">
         <h2 className="flex items-center gap-2 px-5 pt-5 text-base font-bold">
-          <ListChecks className="h-4 w-4 text-amber-300" aria-hidden /> Endpoints
+          <ListChecks className="h-4 w-4 text-blue-300" aria-hidden /> Endpoints
         </h2>
         <p className="px-5 pb-3 text-sm text-zinc-400">Respostas padronizadas: <span className="font-mono">{"{ success: true, data }"}</span> ou <span className="font-mono">{"{ success: false, error: { code, message, details } }"}</span>.</p>
         <div className="scroll-thin overflow-x-auto">
@@ -157,7 +157,7 @@ INTEGRATION_COMPANY_ID=${companyId}`}</CodeBlock>
 
       <section className="card-panel p-5 sm:p-6">
         <h2 className="flex items-center gap-2 text-base font-bold">
-          <Code2 className="h-4 w-4 text-amber-300" aria-hidden /> Exemplo em Node.js (fetch)
+          <Code2 className="h-4 w-4 text-blue-300" aria-hidden /> Exemplo em Node.js (fetch)
         </h2>
         <CodeBlock>{`const res = await fetch("http://localhost/api/v1/leads", {
   method: "POST",
