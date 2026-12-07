@@ -12,15 +12,17 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:migrate": "node scripts/migrate.mjs",
+    "db:seed-cx": "node scripts/seed-cx.mjs",
+    "smoke:cx": "node scripts/smoke-cx.mjs",
     "auth:seed-admin": "node scripts/seed-admin.mjs",
     "db:generate": "drizzle-kit generate",
     "db:studio": "drizzle-kit studio",
-    "check:inputs": "node scripts/check-inputs.mjs",
-    "test": "vitest run"
+    "check:inputs": "node scripts/check-inputs.mjs"
   },
   "dependencies": {
     "@heroui/react": "^3.2.8",
     "@heroui/styles": "^3.2.8",
+    "@xyflow/react": "^13.0.3",
     "drizzle-orm": "^0.45.4",
     "exceljs": "^4.4.0",
     "lucide-react": "^0.544.0",
@@ -29,6 +31,7 @@
     "postgres": "^4.2.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
+    "three": "^0.187.0",
     "zod": "^3.25.0"
   },
   "devDependencies": {
@@ -37,6 +40,7 @@
     "@types/nodemailer": "^8.0.2",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
+    "@types/three": "^0.187.0",
     "drizzle-kit": "^0.31.4",
     "tailwindcss": "^4.1.0",
     "typescript": "^5.9.0",

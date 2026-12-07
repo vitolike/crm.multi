@@ -5,21 +5,35 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   AppWindow,
+  BarChart3,
+  BookOpen,
+  Bot,
+  BrainCircuit,
   Building2,
   Database,
+  Inbox,
   LayoutDashboard,
+  ListOrdered,
   Megaphone,
+  MessagesSquare,
   PanelLeftClose,
   PanelLeftOpen,
   Plug2,
+  RadioTower,
   Search,
+  Send,
   SlidersHorizontal,
   Spade,
   SquareKanban,
+  Tags,
   Target,
+  Ticket,
+  TrendingUp,
   Upload,
   UserCog,
   Users,
+  Workflow,
+  Zap,
 } from "lucide-react";
 
 interface NavItem {
@@ -39,6 +53,31 @@ const groups: { label: string; items: NavItem[] }[] = [
       { href: "/pipeline", label: "Pipeline", icon: SquareKanban },
       { href: "/campaigns", label: "Campanhas", icon: Megaphone },
       { href: "/import", label: "Importar", icon: Upload, operatorOnly: true },
+    ],
+  },
+  {
+    label: "Chat & Automação",
+    items: [
+      { href: "/chat", label: "Visão geral", icon: MessagesSquare },
+      { href: "/chat/flows", label: "Fluxos", icon: Workflow },
+      { href: "/chat/inbox", label: "Inbox", icon: Inbox },
+      { href: "/chat/broadcasts", label: "Transmissões", icon: Send },
+      { href: "/chat/growth", label: "Gatilhos", icon: Zap },
+      { href: "/chat/knowledge", label: "IA & Conhecimento", icon: BrainCircuit },
+      { href: "/chat/channels", label: "Canais", icon: RadioTower },
+      { href: "/chat/sequences", label: "Sequências", icon: ListOrdered },
+      { href: "/chat/tags", label: "Tags & Automações", icon: Tags },
+      { href: "/chat/analytics", label: "Chat Analytics", icon: BarChart3 },
+    ],
+  },
+  {
+    label: "Atendimento & CX",
+    items: [
+      { href: "/support", label: "Atendimento", icon: Ticket },
+      { href: "/knowledge", label: "Conhecimento", icon: BookOpen },
+      { href: "/automation", label: "Automação", icon: Workflow },
+      { href: "/insights", label: "Insights CX", icon: TrendingUp },
+      { href: "/integrations", label: "Bot & IA (chat)", icon: Bot },
     ],
   },
   {
@@ -94,7 +133,9 @@ export function Sidebar({ isAdmin = false, canImport = false }: { isAdmin?: bool
   const isActive = (href: string) =>
     href === "/leads"
       ? pathname.startsWith("/leads")
-      : pathname === href || pathname.startsWith(`${href}/`);
+      : href === "/chat"
+        ? pathname === "/chat"
+        : pathname === href || pathname.startsWith(`${href}/`);
 
   return (
     <aside

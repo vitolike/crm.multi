@@ -1,6 +1,7 @@
 import {
   type AnyPgColumn,
   boolean,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -80,6 +81,12 @@ export const leads = crmSchema.table(
     score: integer("score").notNull().default(0),
     assignedTo: text("assigned_to"),
     notes: text("notes"),
+    // Chat (estilo ManyChat): identidade multicanal do contato. Tags e campos
+    // customizados seguem em metadata (tags ja indexado/filtrado na listagem).
+    channelUserId: text("channel_user_id"),
+    chatChannel: text("chat_channel"),
+    firstInteractionAt: timestamp("first_interaction_at", { withTimezone: true }),
+    lastInteractionAt: timestamp("last_interaction_at", { withTimezone: true }),
     // Valores de campos dinamicos vivem em metadata (JSONB c/ indice GIN);
     // a API os expoe como `custom_fields` (metadata sem tags/follow_up_at).
     metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
@@ -101,6 +108,9 @@ export const leads = crmSchema.table(
     index("idx_leads_phone_trgm").using("gin", sql`${t.phone} gin_trgm_ops`),
     index("idx_leads_cpf_trgm").using("gin", sql`${t.cpf} gin_trgm_ops`),
     index("idx_leads_document_trgm").using("gin", sql`${t.document} gin_trgm_ops`),
+    index("idx_leads_company_channel_user")
+      .on(t.companyId, t.channelUserId)
+      .where(sql`${t.channelUserId} IS NOT NULL`),
     uniqueIndex("uq_leads_company_cpf")
       .on(t.companyId, t.cpf)
       .where(sql`${t.cpf} IS NOT NULL AND ${t.cpf} <> ''`),
@@ -633,3 +643,796 @@ export const DEFAULT_STAGES: Stage[] = [
   { key: "ganho", label: "Ganho", color: "#2563eb" },
   { key: "perdido", label: "Perdido", color: "#dc2626" },
 ];
+
+/* ===================================================================== */
+/* Chat estilo ManyChat (migration 0009)                                  */
+/* ===================================================================== */
+
+/** Canais suportados pelo modulo de chat. */
+export const CHAT_CHANNELS = ["web", "whatsapp", "instagram", "messenger", "telegram", "tiktok"] as const;
+export type ChatChannel = (typeof CHAT_CHANNELS)[number];
+
+export interface FlowNodePosition {
+  x: number;
+  y: number;
+}
+
+export interface FlowButton {
+  label: string;
+  url?: string;
+  postback?: string;
+}
+
+export interface FlowBranch {
+  field: string;
+  operator: string;
+  value?: unknown;
+  next_node: string;
+}
+
+/** Nó do grafo de fluxo (contrato entre canvas, engine e IA). */
+export interface FlowNode {
+  type: string;
+  title?: string;
+  position?: FlowNodePosition;
+  text?: string;
+  image_url?: string;
+  quick_replies?: string[];
+  buttons?: FlowButton[];
+  next_node?: string | null;
+  /** user_input */
+  field?: string;
+  question?: string;
+  validation?: "email" | "phone" | "any" | string;
+  regex?: string;
+  max_retries?: number;
+  fallback_node?: string | null;
+  fallback_message?: string;
+  success_message?: string;
+  /** condition */
+  branches?: FlowBranch[];
+  default_node?: string | null;
+  /** set_field / tag / webhook / delay / ai_step / goto */
+  value?: unknown;
+  tag?: string;
+  url?: string;
+  method?: string;
+  delay_seconds?: number;
+  prompt?: string;
+  use_knowledge?: boolean;
+  capture_fields?: string[];
+  flow_id?: string;
+  node_id?: string;
+  [key: string]: unknown;
+}
+
+export interface FlowEdge {
+  id?: string;
+  source: string;
+  target: string;
+  sourceHandle?: string;
+  label?: string;
+}
+
+export interface FlowDefinition {
+  start_node: string;
+  nodes: Record<string, FlowNode>;
+  edges?: FlowEdge[];
+}
+
+export interface ConversationFlowState {
+  current_node?: string | null;
+  flow_id?: string | null;
+  collected?: Record<string, unknown>;
+  retry_count?: number;
+  completed?: boolean;
+  fallback?: boolean;
+  [key: string]: unknown;
+}
+
+export const chatFlows = crmSchema.table(
+  "chat_flows",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    nicheId: uuid("niche_id").references(() => niches.id, { onDelete: "set null" }),
+    name: text("name").notNull(),
+    description: text("description"),
+    definition: jsonb("definition").$type<FlowDefinition>().notNull().default(sql`'{}'::jsonb`),
+    triggerType: text("trigger_type").notNull().default("manual"),
+    triggerConfig: jsonb("trigger_config").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    isActive: boolean("is_active").notNull().default(true),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_chat_flows_company").on(t.companyId),
+    index("idx_chat_flows_company_active").on(t.companyId, t.isActive),
+  ],
+);
+
+export const chatConversations = crmSchema.table(
+  "chat_conversations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    leadId: uuid("lead_id").references(() => leads.id, { onDelete: "set null" }),
+    flowId: uuid("flow_id").references(() => chatFlows.id, { onDelete: "set null" }),
+    channel: text("channel").notNull().default("web"),
+    channelUserId: text("channel_user_id").notNull(),
+    mode: text("mode").notNull().default("flow"),
+    status: text("status").notNull().default("open"),
+    priority: text("priority").notNull().default("normal"),
+    assignedTo: text("assigned_to"),
+    botPaused: boolean("bot_paused").notNull().default(false),
+    handoff: boolean("handoff").notNull().default(false),
+    flowState: jsonb("flow_state").$type<ConversationFlowState>().notNull().default(sql`'{}'::jsonb`),
+    lastMessageAt: timestamp("last_message_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_chat_conv_company_channel_user").on(t.companyId, t.channel, t.channelUserId),
+    index("idx_chat_conv_company_status").on(t.companyId, t.status),
+    index("idx_chat_conv_company_lastmsg").on(t.companyId, t.lastMessageAt),
+    index("idx_chat_conv_lead").on(t.leadId),
+  ],
+);
+
+export const chatMessages = crmSchema.table(
+  "chat_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => chatConversations.id, { onDelete: "cascade" }),
+    role: text("role").notNull(),
+    content: text("content").notNull(),
+    channel: text("channel"),
+    channelMessageId: text("channel_message_id"),
+    meta: jsonb("meta").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_chat_msg_conv_created").on(t.conversationId, t.createdAt),
+    index("idx_chat_msg_role").on(t.role),
+  ],
+);
+
+export const chatChannelConnections = crmSchema.table(
+  "chat_channel_connections",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    channel: text("channel").notNull(),
+    status: text("status").notNull().default("disconnected"),
+    externalId: text("external_id"),
+    accessToken: text("access_token"),
+    webhookSecret: text("webhook_secret"),
+    config: jsonb("config").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    connectedAt: timestamp("connected_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("uq_chat_channel_company_channel").on(t.companyId, t.channel)],
+);
+
+export const chatGrowthTriggers = crmSchema.table(
+  "chat_growth_triggers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    type: text("type").notNull(),
+    name: text("name").notNull().default(""),
+    channel: text("channel").notNull().default("web"),
+    enabled: boolean("enabled").notNull().default(true),
+    flowId: uuid("flow_id").references(() => chatFlows.id, { onDelete: "set null" }),
+    config: jsonb("config").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_chat_triggers_company_enabled").on(t.companyId, t.enabled),
+    index("idx_chat_triggers_type").on(t.type),
+  ],
+);
+
+export const chatKnowledgeEntries = crmSchema.table(
+  "chat_knowledge_entries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    title: text("title").notNull().default(""),
+    sourceType: text("source_type").notNull().default("text"),
+    url: text("url"),
+    content: text("content").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_chat_knowledge_company").on(t.companyId)],
+);
+
+export const chatTagDefs = crmSchema.table(
+  "chat_tag_defs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    color: text("color"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("uq_chat_tag_defs_company_name").on(t.companyId, t.name)],
+);
+
+export const chatTagAutomations = crmSchema.table(
+  "chat_tag_automations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    tagName: text("tag_name").notNull(),
+    actionType: text("action_type").notNull().default("webhook"),
+    actionPayload: jsonb("action_payload").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    enabled: boolean("enabled").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_chat_tag_auto_company_tag").on(t.companyId, t.tagName)],
+);
+
+export interface SequenceStepMessage {
+  text: string;
+  image_url?: string;
+  buttons?: FlowButton[];
+  quick_replies?: string[];
+}
+
+export interface SequenceStep {
+  delay_hours: number;
+  message: SequenceStepMessage;
+}
+
+export const chatSequences = crmSchema.table(
+  "chat_sequences",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description"),
+    steps: jsonb("steps").$type<SequenceStep[]>().notNull().default(sql`'[]'::jsonb`),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_chat_sequences_company").on(t.companyId)],
+);
+
+export const chatSequenceEnrollments = crmSchema.table(
+  "chat_sequence_enrollments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    sequenceId: uuid("sequence_id")
+      .notNull()
+      .references(() => chatSequences.id, { onDelete: "cascade" }),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references(() => leads.id, { onDelete: "cascade" }),
+    currentStep: integer("current_step").notNull().default(0),
+    nextSendAt: timestamp("next_send_at", { withTimezone: true }),
+    status: text("status").notNull().default("active"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_chat_seq_enroll_due").on(t.nextSendAt, t.status),
+    index("idx_chat_seq_enroll_lead").on(t.leadId),
+    uniqueIndex("uq_chat_seq_enroll_seq_lead").on(t.sequenceId, t.leadId),
+  ],
+);
+
+export const chatFlowSchedules = crmSchema.table(
+  "chat_flow_schedules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    conversationId: uuid("conversation_id").references(() => chatConversations.id, { onDelete: "cascade" }),
+    nextNode: text("next_node").notNull(),
+    resumeAt: timestamp("resume_at", { withTimezone: true }).notNull(),
+    context: jsonb("context").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_chat_flow_schedules_due").on(t.resumeAt)],
+);
+
+export interface ChatBroadcastMessage {
+  text: string;
+  image_url?: string;
+  buttons?: FlowButton[];
+  quick_replies?: string[];
+  message_tag?: string;
+}
+
+export interface ChatBroadcastSegment {
+  tags?: string[];
+  tag_mode?: "any" | "all";
+  status?: string;
+  source?: string;
+  q?: string;
+  active_only?: boolean;
+  channel?: string;
+}
+
+export const chatBroadcasts = crmSchema.table(
+  "chat_broadcasts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    message: jsonb("message").$type<ChatBroadcastMessage>().notNull().default(sql`'{}'::jsonb`),
+    channels: jsonb("channels").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    segment: jsonb("segment").$type<ChatBroadcastSegment>().notNull().default(sql`'{}'::jsonb`),
+    status: text("status").notNull().default("draft"),
+    scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    recipientCount: integer("recipient_count").notNull().default(0),
+    deliveredCount: integer("delivered_count").notNull().default(0),
+    readCount: integer("read_count").notNull().default(0),
+    repliedCount: integer("replied_count").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_chat_broadcasts_company").on(t.companyId),
+    index("idx_chat_broadcasts_company_status").on(t.companyId, t.status),
+  ],
+);
+
+export type ChatFlowRow = typeof chatFlows.$inferSelect;
+export type NewChatFlow = typeof chatFlows.$inferInsert;
+export type ChatConversationRow = typeof chatConversations.$inferSelect;
+export type ChatMessageRow = typeof chatMessages.$inferSelect;
+export type ChatChannelConnectionRow = typeof chatChannelConnections.$inferSelect;
+export type ChatGrowthTriggerRow = typeof chatGrowthTriggers.$inferSelect;
+export type ChatKnowledgeEntryRow = typeof chatKnowledgeEntries.$inferSelect;
+export type ChatBroadcastRow = typeof chatBroadcasts.$inferSelect;
+export type ChatSequenceRow = typeof chatSequences.$inferSelect;
+export type ChatSequenceEnrollmentRow = typeof chatSequenceEnrollments.$inferSelect;
+export type ChatTagDefRow = typeof chatTagDefs.$inferSelect;
+export type ChatTagAutomationRow = typeof chatTagAutomations.$inferSelect;
+export type ChatFlowScheduleRow = typeof chatFlowSchedules.$inferSelect;
+
+/* ===================================================================== */
+/* CX Suite (migration 0010) — tenant = companies, contato = leads       */
+/* ===================================================================== */
+
+export const CX_TICKET_STATUSES = ["new", "open", "pending", "resolved", "closed"] as const;
+export type CxTicketStatus = (typeof CX_TICKET_STATUSES)[number];
+export const CX_PRIORITIES = ["low", "normal", "high", "urgent"] as const;
+export type CxPriority = (typeof CX_PRIORITIES)[number];
+export const CX_ARTICLE_STATUSES = ["draft", "review", "published", "archived"] as const;
+export type CxArticleStatus = (typeof CX_ARTICLE_STATUSES)[number];
+
+export const cxTickets = crmSchema.table(
+  "cx_tickets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    nicheId: uuid("niche_id").references(() => niches.id, { onDelete: "set null" }),
+    leadId: uuid("lead_id").references(() => leads.id, { onDelete: "set null" }),
+    conversationId: uuid("conversation_id").references(() => chatConversations.id, { onDelete: "set null" }),
+    subject: text("subject").notNull(),
+    description: text("description").notNull().default(""),
+    status: text("status").$type<CxTicketStatus>().notNull().default("new"),
+    priority: text("priority").$type<CxPriority>().notNull().default("normal"),
+    channel: text("channel").notNull().default("web_form"),
+    queueId: text("queue_id"),
+    assigneeId: text("assignee_id"),
+    tags: jsonb("tags").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    sentiment: doublePrecision("sentiment").notNull().default(0),
+    firstResponseDue: timestamp("first_response_due", { withTimezone: true }),
+    resolutionDue: timestamp("resolution_due", { withTimezone: true }),
+    firstRespondedAt: timestamp("first_responded_at", { withTimezone: true }),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    csat: integer("csat"),
+    viewingBy: jsonb("viewing_by").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("idx_cx_tickets_company_status").on(t.companyId, t.status, desc(t.createdAt)),
+    index("idx_cx_tickets_lead").on(t.leadId),
+  ],
+);
+
+export const cxTicketMessages = crmSchema.table(
+  "cx_ticket_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    ticketId: uuid("ticket_id").notNull().references(() => cxTickets.id, { onDelete: "cascade" }),
+    direction: text("direction").notNull().default("in"),
+    author: text("author").notNull().default(""),
+    body: text("body").notNull().default(""),
+    channel: text("channel").notNull().default("email"),
+    channelMessageId: text("channel_message_id"),
+    attachments: jsonb("attachments").$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    isInternal: boolean("is_internal").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_cx_msg_ticket_created").on(t.ticketId, t.createdAt)],
+);
+
+export const cxTicketEvents = crmSchema.table(
+  "cx_ticket_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    ticketId: uuid("ticket_id").notNull().references(() => cxTickets.id, { onDelete: "cascade" }),
+    type: text("type").notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    actor: text("actor").notNull().default("system"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_cx_ticket_events_ticket").on(t.ticketId, t.createdAt)],
+);
+
+export const cxKbCategories = crmSchema.table("cx_kb_categories", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  parentId: uuid("parent_id").references((): AnyPgColumn => cxKbCategories.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cxArticles = crmSchema.table(
+  "cx_articles",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    nicheId: uuid("niche_id").references(() => niches.id, { onDelete: "set null" }),
+    title: text("title").notNull(),
+    body: text("body").notNull().default(""),
+    categoryId: uuid("category_id").references(() => cxKbCategories.id, { onDelete: "set null" }),
+    tags: jsonb("tags").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    language: text("language").notNull().default("pt-BR"),
+    status: text("status").$type<CxArticleStatus>().notNull().default("draft"),
+    version: integer("version").notNull().default(1),
+    visibility: text("visibility").notNull().default("public"),
+    views: integer("views").notNull().default(0),
+    helpful: integer("helpful").notNull().default(0),
+    notHelpful: integer("not_helpful").notNull().default(0),
+    embedding: jsonb("embedding").$type<number[]>().notNull().default(sql`'[]'::jsonb`),
+    publishAt: timestamp("publish_at", { withTimezone: true }),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (t) => [index("idx_cx_articles_company_status").on(t.companyId, t.status)],
+);
+
+export const cxArticleVersions = crmSchema.table("cx_article_versions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  articleId: uuid("article_id").notNull().references(() => cxArticles.id, { onDelete: "cascade" }),
+  version: integer("version").notNull(),
+  title: text("title").notNull(),
+  body: text("body").notNull().default(""),
+  createdBy: text("created_by"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cxArticleFeedback = crmSchema.table("cx_article_feedback", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  articleId: uuid("article_id").notNull().references(() => cxArticles.id, { onDelete: "cascade" }),
+  helpful: boolean("helpful").notNull(),
+  comment: text("comment").notNull().default(""),
+  createdBy: text("created_by"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cxTicketArticleLinks = crmSchema.table("cx_ticket_article_links", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  ticketId: uuid("ticket_id").notNull().references(() => cxTickets.id, { onDelete: "cascade" }),
+  articleId: uuid("article_id").notNull().references(() => cxArticles.id, { onDelete: "cascade" }),
+  resolved: boolean("resolved").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cxQueues = crmSchema.table("cx_queues", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  skill: text("skill").notNull().default(""),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cxAgentProfiles = crmSchema.table("cx_agent_profiles", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull(),
+  skills: jsonb("skills").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  capacity: integer("capacity").notNull().default(10),
+  shift: text("shift").notNull().default("business"),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cxRoutingRules = crmSchema.table(
+  "cx_routing_rules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    priority: integer("priority").notNull().default(100),
+    condition: text("condition").notNull().default(""),
+    actions: jsonb("actions").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    isActive: boolean("is_active").notNull().default(true),
+    version: integer("version").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_cx_rules_company_priority").on(t.companyId, t.priority)],
+);
+
+export const cxWorkflows = crmSchema.table("cx_workflows", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  definition: jsonb("definition").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+  isActive: boolean("is_active").notNull().default(true),
+  version: integer("version").notNull().default(1),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cxWorkflowRuns = crmSchema.table("cx_workflow_runs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  workflowId: uuid("workflow_id").notNull().references(() => cxWorkflows.id, { onDelete: "cascade" }),
+  status: text("status").notNull().default("running"),
+  logs: jsonb("logs").$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+  attempts: integer("attempts").notNull().default(0),
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cxApprovals = crmSchema.table("cx_approvals", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  subjectType: text("subject_type").notNull(),
+  subjectId: text("subject_id").notNull(),
+  approvers: jsonb("approvers").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  currentLevel: integer("current_level").notNull().default(0),
+  status: text("status").notNull().default("pending"),
+  decisions: jsonb("decisions").$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cxBots = crmSchema.table("cx_bots", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  systemPrompt: text("system_prompt").notNull().default(""),
+  minConfidence: doublePrecision("min_confidence").notNull().default(0.12),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cxFaqEntries = crmSchema.table("cx_faq_entries", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  botId: uuid("bot_id").references(() => cxBots.id, { onDelete: "set null" }),
+  question: text("question").notNull(),
+  answer: text("answer").notNull().default(""),
+  articleId: uuid("article_id").references(() => cxArticles.id, { onDelete: "set null" }),
+  variations: jsonb("variations").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cxBotConversations = crmSchema.table("cx_bot_conversations", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  botId: uuid("bot_id").references(() => cxBots.id, { onDelete: "set null" }),
+  leadId: uuid("lead_id").references(() => leads.id, { onDelete: "set null" }),
+  messages: jsonb("messages").$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+  contained: boolean("contained").notNull().default(false),
+  cost: doublePrecision("cost").notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cxAiConfigs = crmSchema.table("cx_ai_configs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  provider: text("provider").notNull().default("mock"),
+  model: text("model").notNull().default("mock-1"),
+  temperature: doublePrecision("temperature").notNull().default(0.3),
+  tokenBudget: integer("token_budget").notNull().default(100000),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cxTranscriptions = crmSchema.table("cx_transcriptions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  ticketId: uuid("ticket_id").references(() => cxTickets.id, { onDelete: "set null" }),
+  leadId: uuid("lead_id").references(() => leads.id, { onDelete: "set null" }),
+  segments: jsonb("segments").$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+  summary: text("summary").notNull().default(""),
+  consent: boolean("consent").notNull().default(false),
+  entities: jsonb("entities").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cxJourneys = crmSchema.table("cx_journeys", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  nicheId: uuid("niche_id").references(() => niches.id, { onDelete: "set null" }),
+  name: text("name").notNull(),
+  definition: jsonb("definition").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+  status: text("status").notNull().default("draft"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cxJourneyEnrollments = crmSchema.table(
+  "cx_journey_enrollments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    journeyId: uuid("journey_id").notNull().references(() => cxJourneys.id, { onDelete: "cascade" }),
+    leadId: uuid("lead_id").notNull().references(() => leads.id, { onDelete: "cascade" }),
+    status: text("status").notNull().default("active"),
+    currentStep: integer("current_step").notNull().default(0),
+    executions: jsonb("executions").$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_cx_journey_enroll_lead").on(t.leadId)],
+);
+
+export const cxLeadScoringRules = crmSchema.table("cx_lead_scoring_rules", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  condition: jsonb("condition").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+  points: integer("points").notNull().default(0),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cxEmailEvents = crmSchema.table(
+  "cx_email_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    deliveryId: uuid("delivery_id").references(() => campaignDeliveries.id, { onDelete: "set null" }),
+    leadId: uuid("lead_id").references(() => leads.id, { onDelete: "set null" }),
+    type: text("type").notNull(),
+    meta: jsonb("meta").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_cx_email_events_company_type").on(t.companyId, t.type, desc(t.createdAt))],
+);
+
+export const cxSegments = crmSchema.table("cx_segments", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  nicheId: uuid("niche_id").references(() => niches.id, { onDelete: "set null" }),
+  name: text("name").notNull(),
+  definition: jsonb("definition").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+  isDynamic: boolean("is_dynamic").notNull().default(true),
+  memberIds: jsonb("member_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  memberCount: integer("member_count").notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cxContentVariants = crmSchema.table("cx_content_variants", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  segmentId: uuid("segment_id").references(() => cxSegments.id, { onDelete: "set null" }),
+  subject: text("subject").notNull().default(""),
+  body: text("body").notNull().default(""),
+  cta: text("cta").notNull().default(""),
+  status: text("status").notNull().default("draft"),
+  promptVersion: text("prompt_version").notNull().default("v1"),
+  aiGenerated: boolean("ai_generated").notNull().default(true),
+  abGroup: text("ab_group").notNull().default("A"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cxAbTests = crmSchema.table("cx_ab_tests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  variantAId: uuid("variant_a_id").notNull().references(() => cxContentVariants.id, { onDelete: "cascade" }),
+  variantBId: uuid("variant_b_id").notNull().references(() => cxContentVariants.id, { onDelete: "cascade" }),
+  metric: text("metric").notNull().default("click"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cxOutboxEvents = crmSchema.table(
+  "cx_outbox_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    type: text("type").notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    published: boolean("published").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_cx_outbox_unpublished").on(t.published, t.createdAt)],
+);
+
+export const cxAuditLog = crmSchema.table(
+  "cx_audit_log",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    actor: text("actor").notNull().default("system"),
+    action: text("action").notNull(),
+    entity: text("entity").notNull().default(""),
+    entityId: text("entity_id").notNull().default(""),
+    detail: jsonb("detail").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_cx_audit_company_created").on(t.companyId, desc(t.createdAt))],
+);
+
+export const cxFeatureFlags = crmSchema.table(
+  "cx_feature_flags",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    enabled: boolean("enabled").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("uq_cx_flags_company_key").on(t.companyId, t.key)],
+);
+
+export const cxAlertRules = crmSchema.table("cx_alert_rules", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  metric: text("metric").notNull(),
+  threshold: doublePrecision("threshold").notNull().default(0),
+  comparator: text("comparator").notNull().default("<"),
+  channel: text("channel").notNull().default("email"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type CxTicketRow = typeof cxTickets.$inferSelect;
+export type CxArticleRow = typeof cxArticles.$inferSelect;
+export type CxRoutingRuleRow = typeof cxRoutingRules.$inferSelect;
+export type CxWorkflowRow = typeof cxWorkflows.$inferSelect;
+export type CxSegmentRow = typeof cxSegments.$inferSelect;
+export type CxJourneyRow = typeof cxJourneys.$inferSelect;

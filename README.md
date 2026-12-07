@@ -350,6 +350,39 @@ Mapeamento JSON path → campo (`custom:<key>` p/ dinâmicos; ManyChat: `payload
 - **Exportar** (diálogo na lista de leads) — CSV/Excel/JSON/TXT/TSV com colunas escolhíveis, filtros atuais, arquivo em 24h e auditoria (`/api/export/jobs`, `/api/export/:id`).
 - **Pipeline** — busca rápida nos cards; **score automático** no upsert quando não informado (contato completo + sinais do nicho, ex.: `primeiro_deposito`).
 
+## CX Suite — Atendimento, Conhecimento, Automação, IA, Marketing, Segmentação e Analytics
+
+A especificação "Plataforma Unificada de Atendimento, Conhecimento, Automação e Marketing (CX Suite)" foi **adaptada à stack deste projeto** (em vez de um monorepo Python/Redis separado): Next.js Route Handlers + Zod + Drizzle/PostgreSQL (schema `crm_multi`), reaproveitando o que já existia.
+
+**Mapeamento spec → CRM Multi**
+
+| Spec (8 módulos) | Implementação aqui |
+|---|---|
+| Multi-tenant (`tenant_id`) | `companies.id` (`company_id` em todas as tabelas `cx_*`, FK) |
+| Customer/Contact/Lead unificado | `leads` existente (metadata JSONB: plano, tags, LTV, consentimentos, opt-out) |
+| M1 Tickets/Inbox/360°/SLA | `cx_tickets`, `cx_ticket_messages` (dedup por `channel_message_id`), `cx_ticket_events`; inbox de chat existente (`chat_conversations`, 0009) continua sendo a camada de conversa; 360° agrega lead+tickets+conversas+campanhas+artigos+atividades |
+| M2 Knowledge | `cx_articles` (+versões/feedback/links), busca **híbrida** vetor (embedding JSONB determinístico) + BM25-like; embeddings com provider real podem trocar o mock sem mudar o domínio (`src/lib/cx/domain.ts`) |
+| M3 Automação/Roteamento/Aprovações | `cx_routing_rules` (DSL segura sem `eval`), `cx_queues`/`cx_agent_profiles` (least-busy/skill/round-robin), `cx_workflows`/`cx_workflow_runs` (retry → DLQ), `cx_approvals` multinível; autoatendimento = fluxos/sequências do módulo de chat (0009) |
+| M4 IA (bot RAG, transcrição) | `cx_bots`/`cx_faq_entries`/`cx_bot_conversations` sobre KB+FAQ, com **redação de PII antes do provider**; usa `src/lib/chat/ai.ts` (OpenAI via env) quando há chave, senão mock determinístico. Transcrição em **chunks REST** (Route Handlers não têm WebSocket): `POST /cx/transcriptions` + `POST /cx/transcriptions/:id/segments` |
+| M5 Marketing (jornadas, scoring) | Campanhas/provedores **existentes** (0004/0005: Resend/SES/SMTP, WhatsApp, SMS, Telegram; sem provedor = simulado); camada nova: `cx_journeys`/`cx_journey_enrollments`, `cx_lead_scoring_rules` (+behavioral, limiar MQL=50 → `lead.mql`), `cx_email_events` (open/click/unsubscribe bloqueia envios) |
+| M6 Segmentos/Personalização | `cx_segments` (definição AND/OR/NOT validada, avaliação sobre leads+ticket aberto), `cx_content_variants` sempre **draft** (aprovação humana), `cx_ab_tests` |
+| M7 Analytics/ROI/A-B | `cx/analytics/{email,support}`, ROI com atribuição first/last/linear sobre deliveries+cliques, teste z de duas proporções, export CSV em streaming, `cx_alert_rules` |
+| Transversal (outbox, auditoria, flags) | `cx_outbox_events` + `cx_audit_log` (toda mutação emite), `cx_feature_flags` por empresa; erros no envelope do projeto (`{success,error}`), paginação page/limit (+`next_cursor`) |
+| Auth | Mesma do chat: **API Key OU sessão do painel** (`chatContext`); escrita via sessão exige `operator`/`admin` (`viewer` lê) |
+
+Migration canônica **`0010_cx_suite.sql`** (30 tabelas `cx_*`, idempotente) + espelho Drizzle em `src/db/schema.ts`. Domínio puro testável em `src/lib/cx/domain.ts`; serviços em `src/lib/cx/service.ts`; rotas em `src/app/api/v1/cx/**` (OpenAPI resumido em `GET /api/v1/cx/openapi`). Telas do painel: **Atendimento** (`/support`), **Conhecimento** (`/knowledge`), **Automação** (`/automation`), **Insights CX** (`/insights`) — grupo "Atendimento & CX" na sidebar.
+
+```bash
+npm run db:migrate     # aplica 0010 (entre outras)
+npm run db:seed-cx     # demo idempotente: 4 artigos, FAQ, fila, regra, workflow, scoring, segmento, jornada
+npm run smoke:cx       # requer dev server no ar (CX_SMOKE_BASE=http://localhost:3107 npm run dev -- -p 3107)
+npm test               # inclui src/lib/cx/__tests__/domain.test.ts (SLA, DSL, PII, scoring ×16, segmentos, atribuição, A/B)
+```
+
+Rotas principais: `POST/GET /cx/tickets`, `GET/PATCH /cx/tickets/:id`, `POST /cx/tickets/:id/{messages,viewing,csat,merge,route-apply}`, `GET /cx/tickets/:id/suggested-articles`, `POST /cx/ingest/:channel`, `GET /cx/customers/:leadId/360`, `POST /cx/sla/check`, CRUD `cx/kb/*`, `cx/routing-rules (+simulate)`, `cx/workflows (+:id/run)`, `cx/approvals (+:id/decide)`, `cx/bots/chat (+handoff, metrics)`, `cx/transcriptions`, `cx/journeys (+enrollments/run)`, `cx/leads/:leadId/recompute-score`, `cx/segments (+evaluate/members)`, `cx/content/personalize`, `cx/ab-tests (+evaluate)`, `cx/analytics/*`, `cx/alerts (+evaluate)`, `cx/feature-flags`.
+
+**Critérios de aceite — status honesto:** ✅ ingestão deduplicada/threading, sugestão da KB no ticket, feedback ≥3 → revisão, DSL inválida rejeitada, simulate dry-run, workflow retry→DLQ, aprovação 2 níveis com auditoria, bot com citação + PII redigida, handoff→ticket, scoring MQL→`lead.mql`, unsubscribe bloqueando envios, segmento enterprise/engajado/sem-ticket, variante IA sempre draft, A/B detectando vencedor a 10%, ROI por atribuição, export CSV streaming — cobertos por testes de domínio e smoke HTTP (9/9). ⚠️ Limitações/adaptações: sem WebSocket (transcrição por chunks REST), sem pgvector/OpenSearch/Redis/Celery (embedding JSONB + Postgres; fila = padrão de jobs retomáveis já usado nas campanhas), "≤5s/<300ms p95" dependem do ambiente (sem infra de carga dedicada), E2E Playwright não incluído (smoke HTTP + Vitest no lugar), CSAT/merge/split básicos, autoatendimento reutiliza os fluxos do chat.
+
 ## Scripts
 
 | Comando | Ação |
