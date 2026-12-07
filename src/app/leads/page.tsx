@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Eye, Inbox, Mail, Phone, Plus, Users } from "lucide-react";
+import { Download, Eye, Inbox, Mail, Phone, Plus, Users } from "lucide-react";
 import { DbErrorPanel } from "@/components/db-error";
 import { StatusChip } from "@/components/status-chip";
 import { formatDate, initials, maskCpf } from "@/lib/format";
@@ -62,6 +62,20 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
     ? niches.filter((n) => companyNiches.get(companyId)?.includes(n.id))
     : niches;
 
+  const exportHref = (() => {
+    const sp = new URLSearchParams();
+    if (q) sp.set("q", q);
+    if (companyId) sp.set("company_id", companyId);
+    if (nicheId) sp.set("niche_id", nicheId);
+    if (status) sp.set("status", status);
+    if (source) sp.set("source", source);
+    return `/api/export?${sp.toString()}`;
+  })();
+  const importedTotal = first(params.imported);
+  const importedNotice = importedTotal
+    ? `Importação concluída: ${importedTotal} lead(s) processado(s) — ${first(params.created) ?? "0"} criado(s), ${first(params.updated) ?? "0"} atualizado(s), ${first(params.skipped) ?? "0"} ignorado(s).`
+    : null;
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -76,12 +90,21 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
             {data.total} registro(s) · página {data.page} de {data.pages}
           </p>
         </div>
-        {scope.role !== "viewer" && (
-          <Link href="/leads/novo" className="btn-primary-native">
-            <Plus className="h-4 w-4" aria-hidden /> Novo lead
-          </Link>
-        )}
+        <div className="flex gap-2">
+          <a href={exportHref} className="btn-ghost-native">
+            <Download className="h-4 w-4" aria-hidden /> Exportar CSV
+          </a>
+          {scope.role !== "viewer" && (
+            <Link href="/leads/novo" className="btn-primary-native">
+              <Plus className="h-4 w-4" aria-hidden /> Novo lead
+            </Link>
+          )}
+        </div>
       </div>
+
+      {importedNotice && (
+        <div className="rounded-xl border border-sky-400/30 bg-sky-400/10 px-4 py-3 text-sm text-sky-300">{importedNotice}</div>
+      )}
 
       <form method="get" action="/leads" className="card-panel grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-6">
         <div className="lg:col-span-2">
@@ -153,6 +176,15 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
                           {lead.name}
                         </Link>
                         <p className="text-xs text-zinc-400">CPF {maskCpf(lead.cpf)}</p>
+                        {Array.isArray(lead.metadata?.tags) && (lead.metadata.tags as unknown[]).length > 0 && (
+                          <p className="mt-1 flex flex-wrap gap-1">
+                            {(lead.metadata.tags as unknown[]).slice(0, 3).map((t) => (
+                              <span key={String(t)} className="rounded-md bg-white/[0.07] px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
+                                {String(t)}
+                              </span>
+                            ))}
+                          </p>
+                        )}
                       </div>
                     </div>
                   </td>

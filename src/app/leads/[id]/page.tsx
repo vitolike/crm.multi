@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, History, NotebookPen, PencilLine, Tags, Trash2 } from "lucide-react";
-import { deleteLeadAction } from "@/app/actions";
+import { ArrowLeft, History, NotebookPen, PencilLine, Save, StickyNote, Tags, Trash2 } from "lucide-react";
+import { addLeadNoteAction, deleteLeadAction, updateLeadOrgAction } from "@/app/actions";
 import { DbErrorPanel } from "@/components/db-error";
 import { LeadForm } from "@/components/lead-form";
 import { StatusChip } from "@/components/status-chip";
@@ -21,7 +21,13 @@ export default async function LeadDetailPage({
 }) {
   const { id } = await params;
   const sp = await searchParams;
-  const notice = sp.created ? "Lead criado com sucesso." : sp.updated ? "Lead atualizado." : null;
+  const notice = sp.created
+    ? "Lead criado com sucesso."
+    : sp.note
+      ? "Nota adicionada à timeline."
+      : sp.updated
+        ? "Lead atualizado."
+        : null;
   const errorParam = typeof sp.error === "string" ? sp.error : null;
 
   let detail, activities, companies, niches;
@@ -171,6 +177,41 @@ export default async function LeadDetailPage({
           </section>
           )}
 
+          {canEdit && (
+          <section className="card-panel p-5">
+            <h2 className="mb-3 flex items-center gap-2 text-sm font-bold">
+              <Tags className="h-4 w-4 text-blue-300" aria-hidden /> Organização
+            </h2>
+            <form action={updateLeadOrgAction} className="space-y-3">
+              <input type="hidden" name="lead_id" value={lead.id} />
+              <div>
+                <label className="field-label" htmlFor="lead-tags">Tags (separadas por vírgula)</label>
+                <input
+                  id="lead-tags"
+                  name="tags"
+                  defaultValue={Array.isArray(lead.metadata?.tags) ? (lead.metadata.tags as unknown[]).join(", ") : ""}
+                  className="field-input"
+                  placeholder="vip, cassino-sp, afiliado-x"
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="lead-followup">Follow-up</label>
+                <input
+                  id="lead-followup"
+                  name="follow_up_at"
+                  type="date"
+                  defaultValue={typeof lead.metadata?.follow_up_at === "string" ? lead.metadata.follow_up_at.slice(0, 10) : ""}
+                  className="field-input"
+                />
+                <p className="mt-1 text-xs text-zinc-500">Aparece no dashboard em “Follow-ups” na data (ou quando atrasar).</p>
+              </div>
+              <button type="submit" className="btn-primary-native">
+                <Save className="h-4 w-4" aria-hidden /> Salvar organização
+              </button>
+            </form>
+          </section>
+          )}
+
           <section className="card-panel p-5">
             <h2 className="mb-4 flex items-center gap-2 text-sm font-bold">
               <History className="h-4 w-4 text-blue-300" aria-hidden /> Histórico / timeline
@@ -190,6 +231,23 @@ export default async function LeadDetailPage({
                   </li>
                 ))}
               </ol>
+            )}
+            {canEdit && (
+              <form action={addLeadNoteAction} className="mt-5 space-y-2 border-t border-zinc-800 pt-4">
+                <input type="hidden" name="lead_id" value={lead.id} />
+                <label className="field-label" htmlFor="lead-note">Adicionar nota</label>
+                <textarea
+                  id="lead-note"
+                  name="note"
+                  required
+                  rows={3}
+                  className="field-input"
+                  placeholder="Ex.: liguei para o player, combinamos bônus de boas-vindas…"
+                />
+                <button type="submit" className="btn-ghost-native">
+                  <StickyNote className="h-4 w-4 text-blue-300" aria-hidden /> Adicionar à timeline
+                </button>
+              </form>
             )}
           </section>
         </div>

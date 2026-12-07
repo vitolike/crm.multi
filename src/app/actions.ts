@@ -6,6 +6,7 @@ import type { CustomField } from "@/db/schema";
 import { requireRole } from "@/lib/current-user";
 import { AppError } from "@/lib/errors";
 import {
+  addLeadNote,
   createCompany,
   createNiche,
   deleteCompany,
@@ -114,7 +115,7 @@ async function parseLeadForm(fd: FormData): Promise<LeadCreateInput> {
     phone: str(fd, "phone"),
     status: str(fd, "status"),
     source: str(fd, "source") ?? "manual",
-    score: str(fd, "score") ? Number(str(fd, "score")) : undefined,
+    score: str(fd, "score") && Number(str(fd, "score")) > 0 ? Number(str(fd, "score")) : undefined,
     assigned_to: str(fd, "assigned_to"),
     notes: str(fd, "notes"),
     metadata,
@@ -323,6 +324,105 @@ export async function deleteCompanyAction(fd: FormData): Promise<void> {
   revalidatePath("/companies");
   revalidatePath("/", "layout");
   redirect("/companies");
+}
+
+/* ------------------------------------------------------------ nota / tags */
+
+/** Nota livre na timeline (form simples da pagina do lead). */
+export async function addLeadNoteAction(fd: FormData): Promise<void> {
+  const id = str(fd, "lead_id");
+  const note = str(fd, "note");
+  if (!id) redirect("/leads");
+  const guard = await requireRole(["admin", "operator"]).catch(() => null);
+  if (!guard) redirect(`/leads/${id}?error=${encodeURIComponent("Sem permissão para adicionar notas.")}`);
+  if (!note) redirect(`/leads/${id}?error=${encodeURIComponent("Escreva a nota antes de salvar.")}`);
+  try {
+    await addLeadNote(id, note, "ui");
+  } catch (err) {
+    redirect(`/leads/${id}?error=${encodeURIComponent(errorMessage(err))}`);
+  }
+  revalidateLeadPaths(id);
+  redirect(`/leads/${id}?note=1`);
+}
+
+/** Tags + data de follow-up (gravados em metadata). */
+export async function updateLeadOrgAction(fd: FormData): Promise<void> {
+  const id = str(fd, "lead_id");
+  if (!id) redirect("/leads");
+  const guard = await requireRole(["admin", "operator"]).catch(() => null);
+  if (!guard) redirect(`/leads/${id}?error=${encodeURIComponent("Sem permissão para editar o lead.")}`);
+  const tags = (str(fd, "tags") ?? "")
+    .split(",")
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean)
+    .slice(0, 20);
+  const followUp = str(fd, "follow_up_at");
+  const followUpAt = followUp && /^\d{4}-\d{2}-\d{2}$/.test(followUp) ? followUp : null;
+  try {
+    await updateLead(id, { metadata: { tags, follow_up_at: followUpAt } }, "ui");
+  } catch (err) {
+    redirect(`/leads/${id}?error=${encodeURIComponent(errorMessage(err))}`);
+  }
+  revalidateLeadPaths(id);
+  redirect(`/leads/${id}?updated=1`);
+}
+
+/* ------------------------------------------------------------------ import */
+
+interface ImportRow {
+  name?: string;
+  email?: string;
+  cpf?: string;
+  phone?: string;
+  document?: string;
+}
+
+/** Importacao em lote da tela /import (linhas validadas uma a uma via upsert). */
+export async function importLeadsAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  try {
+    await requireRole(["admin", "operator"]);
+    const companyId = str(fd, "company_id");
+    const nicheId = str(fd, "niche_id");
+    if (!companyId || !nicheId) return { error: "Selecione empresa e nicho." };
+
+    let rows: ImportRow[];
+    try {
+      rows = JSON.parse(String(fd.get("rows_json") ?? "[]")) as ImportRow[];
+    } catch {
+      return { error: "Não foi possível ler as linhas importadas." };
+    }
+    if (!Array.isArray(rows) || rows.length === 0) return { error: "Nenhuma linha válida para importar." };
+    // ponytail: teto simples de 2.000 linhas; suba para job em fila se passar disso
+    const capped = rows.slice(0, 2000);
+
+    let created = 0;
+    let updated = 0;
+    let skipped = 0;
+    for (const row of capped) {
+      try {
+        const parsed = leadCreateSchema.parse({
+          company_id: companyId,
+          niche_id: nicheId,
+          name: row.name,
+          email: row.email || undefined,
+          cpf: row.cpf || undefined,
+          phone: row.phone || undefined,
+          document: row.document || undefined,
+          source: "import:csv",
+        });
+        const result = await upsertLead(parsed, "import:csv");
+        if (result.action === "created") created++;
+        else updated++;
+      } catch {
+        skipped++;
+      }
+    }
+    revalidateLeadPaths();
+    redirect(`/leads?imported=${created + updated}&created=${created}&updated=${updated}&skipped=${skipped}`);
+  } catch (err) {
+    rethrowRedirect(err);
+    return { error: errorMessage(err) };
+  }
 }
 
 /** Mantido para revalidacoes simples a partir de componentes cliente. */

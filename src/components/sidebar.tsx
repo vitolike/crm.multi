@@ -10,6 +10,7 @@ import {
   Spade,
   SquareKanban,
   Target,
+  Upload,
   UserCog,
   Users,
 } from "lucide-react";
@@ -19,6 +20,7 @@ interface NavItem {
   label: string;
   icon: typeof LayoutDashboard;
   adminOnly?: boolean;
+  operatorOnly?: boolean;
 }
 
 const groups: { label: string; items: NavItem[] }[] = [
@@ -28,6 +30,7 @@ const groups: { label: string; items: NavItem[] }[] = [
       { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
       { href: "/leads", label: "Leads", icon: Users },
       { href: "/pipeline", label: "Pipeline", icon: SquareKanban },
+      { href: "/import", label: "Importar", icon: Upload, operatorOnly: true },
     ],
   },
   {
@@ -46,7 +49,7 @@ const groups: { label: string; items: NavItem[] }[] = [
   },
 ];
 
-export function Sidebar({ isAdmin = false }: { isAdmin?: boolean }) {
+export function Sidebar({ isAdmin = false, canImport = false }: { isAdmin?: boolean; canImport?: boolean }) {
   const pathname = usePathname();
   const isActive = (href: string) =>
     href === "/leads"
@@ -67,7 +70,9 @@ export function Sidebar({ isAdmin = false }: { isAdmin?: boolean }) {
 
       <nav className="flex-1 px-3 pb-3" aria-label="Navegação principal">
         {groups.map((group, gi) => {
-          const visible = group.items.filter((item) => !item.adminOnly || isAdmin);
+          const visible = group.items.filter(
+            (item) => (!item.adminOnly || isAdmin) && (!item.operatorOnly || canImport),
+          );
           if (visible.length === 0) return null;
           return (
             <div key={group.label}>

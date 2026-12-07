@@ -148,7 +148,11 @@ Variáveis: `AUTH_SECRET` (segredo de assinatura da sessão, obrigatório) e `AU
 - **Pipeline** — kanban por etapa com drag & drop.
 - **Nichos** — CRUD com editor de funil (`chave | rótulo | cor` por linha) e de campos customizáveis (JSON).
 - **Empresas** — CRUD com vínculo a nichos.
-- **Topo** — seletor global de empresa/nicho (cookie) + busca global de leads.
+- **Topo** — seletor global de empresa/nicho (cookie) + busca global de leads (⌘K).
+- **Detalhe do lead** — tags e follow-up (em `metadata`), nota livre na timeline; tags aparecem na lista.
+- **Dashboard** — seções de follow-ups vencidos/para hoje e atividade recente.
+- **Importar** (`/import`) — CSV por arquivo ou colar (colunas `nome,email,cpf,telefone,documento`), com prévia e deduplicação; **Exportar CSV** na lista de leads (`/api/export`, sessão do painel).
+- **Pipeline** — busca rápida nos cards; **score automático** no upsert quando não informado (contato completo + sinais do nicho, ex.: `primeiro_deposito`).
 
 ## Scripts
 

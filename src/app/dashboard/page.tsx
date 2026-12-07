@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@heroui/react/card";
 import { Chip, ChipLabel } from "@heroui/react/chip";
-import { ArrowRight, Building2, CircleAlert, LayoutDashboard, Target, Trophy, Users } from "lucide-react";
+import { ArrowRight, Building2, CalendarClock, CircleAlert, History, LayoutDashboard, Target, Trophy, Users } from "lucide-react";
 import { DbErrorPanel } from "@/components/db-error";
 import { StatusChip } from "@/components/status-chip";
 import { formatDate } from "@/lib/format";
@@ -166,6 +166,82 @@ export default async function DashboardPage() {
             </CardContent>
           </Card>
         </div>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <CalendarClock className="h-4 w-4 text-blue-300" aria-hidden /> Follow-ups de hoje
+            </CardTitle>
+            <CardDescription>Leads com retorno agendado para hoje ou atrasado</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {stats.followUps.length === 0 ? (
+              <p className="py-4 text-sm text-zinc-400">Nenhum follow-up pendente neste escopo.</p>
+            ) : (
+              <ul className="divide-y divide-zinc-800">
+                {stats.followUps.map((lead) => {
+                  const due = typeof lead.metadata?.follow_up_at === "string" ? lead.metadata.follow_up_at.slice(0, 10) : "";
+                  const today = new Date().toISOString().slice(0, 10);
+                  const overdue = due < today;
+                  return (
+                    <li key={lead.id} className="flex flex-wrap items-center gap-3 py-3">
+                      <div className="min-w-0 flex-1">
+                        <Link href={`/leads/${lead.id}`} className="font-medium text-zinc-50 hover:text-blue-200 hover:underline">
+                          {lead.name}
+                        </Link>
+                        <p className="truncate text-xs text-zinc-400">{lead.email ?? lead.phone ?? "—"}</p>
+                      </div>
+                      <span
+                        className={`rounded-full px-2.5 py-1 text-xs font-medium ${
+                          overdue ? "bg-red-400/15 text-red-300" : "bg-blue-500/15 text-blue-200"
+                        }`}
+                      >
+                        {overdue ? "atrasado · " : "hoje · "}
+                        {due.split("-").reverse().join("/")}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <History className="h-4 w-4 text-blue-300" aria-hidden /> Atividade recente
+            </CardTitle>
+            <CardDescription>Últimos eventos nos leads deste escopo</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {stats.recentActivities.length === 0 ? (
+              <p className="py-4 text-sm text-zinc-400">Sem movimentação recente.</p>
+            ) : (
+              <ul className="space-y-3">
+                {stats.recentActivities.map((act) => (
+                  <li key={act.id} className="flex gap-3">
+                    <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-blue-400" aria-hidden />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm text-zinc-200">
+                        {act.title}{" "}
+                        <span className="text-zinc-500">·</span>{" "}
+                        <Link href={`/leads/${act.leadId}`} className="font-medium text-blue-300 hover:underline">
+                          {act.leadName}
+                        </Link>
+                      </p>
+                      <p className="text-xs text-zinc-500">
+                        {formatDate(act.createdAt)} · {act.actor}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
       </div>
     </div>
   );

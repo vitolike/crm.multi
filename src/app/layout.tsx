@@ -60,7 +60,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     <html lang="pt-BR" className="dark" data-theme="dark">
       <body>
         <div className="flex min-h-screen">
-          <Sidebar isAdmin={user?.role === "admin"} />
+          <Sidebar
+            isAdmin={user?.role === "admin"}
+            canImport={user?.role === "admin" || user?.role === "operator"}
+          />
           <div className="flex min-w-0 flex-1 flex-col">
             <Topbar
               companies={companies}

@@ -95,6 +95,19 @@ function defaultStage(niche: Niche): string {
   return niche.stages?.[0]?.key ?? DEFAULT_STAGES[0].key;
 }
 
+/** Score automatico quando a integracao/UI nao informa um: contato completo + sinais de iGaming. */
+export function autoScore(input: LeadCreateInput): number {
+  let score = 0;
+  if (input.email) score += 15;
+  if (input.phone) score += 15;
+  if (input.cpf) score += 20;
+  if (input.document) score += 10;
+  const meta = input.metadata ?? {};
+  if (meta.primeiro_deposito === true || meta.primeiro_deposito === "true") score += 30;
+  else if (meta.player_id) score += 10;
+  return Math.min(100, score);
+}
+
 async function assertCompanyNicheLink(companyId: string, nicheId: string) {
   const links = await db
     .select({ nicheId: companyNiches.nicheId })
@@ -455,7 +468,6 @@ export async function upsertLead(
     phone: input.phone ?? null,
     status: input.status ?? defaultStage(niche),
     source: input.source ?? actor,
-    score: input.score ?? 0,
     assignedTo: input.assigned_to ?? null,
     notes: input.notes ?? null,
   };
@@ -465,6 +477,7 @@ export async function upsertLead(
       .update(leads)
       .set({
         ...base,
+        score: input.score ?? existing.score,
         metadata: { ...(existing.metadata ?? {}), ...(input.metadata ?? {}) },
         lastActivityAt: new Date(),
       })
@@ -484,7 +497,7 @@ export async function upsertLead(
   try {
     const [lead] = await db
       .insert(leads)
-      .values({ ...base, metadata: input.metadata ?? {} })
+      .values({ ...base, score: input.score ?? autoScore(input), metadata: input.metadata ?? {} })
       .returning();
     await recordActivity(lead.id, "created", "Lead criado", `Etapa inicial: ${lead.status} (origem: ${lead.source}).`, actor, {});
     return { lead, action: "created" };
@@ -497,6 +510,7 @@ export async function upsertLead(
           .update(leads)
           .set({
             ...base,
+            score: input.score ?? raced.score,
             metadata: { ...(raced.metadata ?? {}), ...(input.metadata ?? {}) },
             lastActivityAt: new Date(),
           })
@@ -586,6 +600,13 @@ export async function deleteLead(id: string): Promise<void> {
   await db.delete(leads).where(eq(leads.id, current.id));
 }
 
+/** Nota livre na timeline do lead. */
+export async function addLeadNote(id: string, note: string, actor = "ui"): Promise<Lead> {
+  const lead = await getLead(id);
+  await recordActivity(lead.id, "note", "Nota adicionada", note, actor, {});
+  return lead;
+}
+
 /* ===================================================================== */
 /* Dashboard / stats                                                      */
 /* ===================================================================== */
@@ -615,6 +636,35 @@ export async function getStats(companyId?: string, nicheId?: string) {
     .where(scope)
     .orderBy(desc(leads.createdAt))
     .limit(8);
+  // Follow-ups vencidos/para hoje (metadata.follow_up_at, exceto etapas fechadas)
+  const followUps = await db
+    .select()
+    .from(leads)
+    .where(
+      and(
+        scope,
+        sql`(${leads.metadata}->>'follow_up_at')::date <= CURRENT_DATE`,
+        sql`${leads.status} NOT IN ('ganho', 'perdido')`,
+      ),
+    )
+    .orderBy(sql`(${leads.metadata}->>'follow_up_at')::date ASC`)
+    .limit(10);
+  const recentActivities = await db
+    .select({
+      id: leadActivities.id,
+      type: leadActivities.type,
+      title: leadActivities.title,
+      description: leadActivities.description,
+      actor: leadActivities.actor,
+      createdAt: leadActivities.createdAt,
+      leadId: leads.id,
+      leadName: leads.name,
+    })
+    .from(leadActivities)
+    .innerJoin(leads, eq(leadActivities.leadId, leads.id))
+    .where(scope)
+    .orderBy(desc(leadActivities.createdAt))
+    .limit(8);
 
   const allNiches = await listNiches();
   const nicheName = new Map(allNiches.map((n) => [n.id, n.name]));
@@ -632,6 +682,8 @@ export async function getStats(companyId?: string, nicheId?: string) {
       value: r.value,
     })),
     recent,
+    followUps,
+    recentActivities,
   };
 }
 

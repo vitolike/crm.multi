@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Chip, ChipLabel } from "@heroui/react";
-import { GripVertical, Inbox } from "lucide-react";
+import { GripVertical, Inbox, Search } from "lucide-react";
 import type { Stage } from "@/db/schema";
 import { updateLeadStatusAction } from "@/app/actions";
 
@@ -33,6 +33,13 @@ export function PipelineBoard({ stages, leads: initialLeads, canEdit = true }: P
   const [overStage, setOverStage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
+  const visibleLeads = q
+    ? leads.filter((l) =>
+        [l.name, l.email, l.phone].some((v) => v?.toLowerCase().includes(q)),
+      )
+    : leads;
 
   async function dropOn(stageKey: string) {
     if (!dragId || !canEdit) return;
@@ -57,12 +64,22 @@ export function PipelineBoard({ stages, leads: initialLeads, canEdit = true }: P
 
   return (
     <div>
+      <div className="relative mb-4 max-w-sm">
+        <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-zinc-500" aria-hidden />
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Filtrar cards por nome, e-mail ou telefone…"
+          className="field-input rounded-full !pl-9"
+          aria-label="Filtrar cards do pipeline"
+        />
+      </div>
       {error && (
         <div className="mb-4 rounded-xl border border-red-400/30 bg-red-400/10 px-4 py-3 text-sm text-red-300">{error}</div>
       )}
       <div className="scroll-thin flex gap-4 overflow-x-auto pb-4">
         {stages.map((stage) => {
-          const columnLeads = leads.filter((l) => l.status === stage.key);
+          const columnLeads = visibleLeads.filter((l) => l.status === stage.key);
           return (
             <section
               key={stage.key}
