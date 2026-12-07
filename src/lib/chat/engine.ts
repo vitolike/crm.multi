@@ -27,6 +27,7 @@ export interface EngineOutcome {
   done: boolean;
   scheduled: { nextNode: string; resumeAt: Date } | null;
   capturedLead: boolean;
+  contactId: string | null;
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -422,5 +423,5 @@ export async function runFlowTurn(input: {
   state.retry_count = retryCount;
   const capturedLead = Boolean(contact && (contact.email || contact.phone));
 
-  return { messages, state, done, scheduled, capturedLead };
+  return { messages, state, done, scheduled, capturedLead, contactId: contact?.id ?? null };
 }

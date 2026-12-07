@@ -316,6 +316,11 @@ export async function handleInbound(
       messages = outcome.messages;
       newState = outcome.state;
       usedFlowId = flow.id;
+      const finalContactId = outcome.contactId ?? contact?.id ?? null;
+      if (finalContactId) {
+        const [fresh] = await db.select().from(leads).where(eq(leads.id, finalContactId)).limit(1);
+        if (fresh) contact = fresh;
+      }
       if (outcome.scheduled) {
         await db.insert(chatFlowSchedules).values({
           companyId,
@@ -392,6 +397,7 @@ export async function handleInbound(
       flowState: newState,
       mode: conversation.mode === "hybrid" && !activeFlowId ? "hybrid" : conversation.mode,
       ...(usedFlowId ? { flowId: usedFlowId } : {}),
+      ...(contact?.id ? { leadId: contact.id } : {}),
       lastMessageAt: new Date(),
       updatedAt: new Date(),
     })
@@ -452,7 +458,13 @@ export async function resumeScheduledFlow(scheduleId: string): Promise<boolean> 
   await persistAndSend(conversation, contact, outcome.messages, conversation.channel as ChatChannel);
   await db
     .update(chatConversations)
-    .set({ flowState: outcome.state, flowId: flow.id, lastMessageAt: new Date(), updatedAt: new Date() })
+    .set({
+      flowState: outcome.state,
+      flowId: flow.id,
+      ...(outcome.contactId ? { leadId: outcome.contactId } : {}),
+      lastMessageAt: new Date(),
+      updatedAt: new Date(),
+    })
     .where(eq(chatConversations.id, conversation.id));
   if (outcome.scheduled) {
     await db.insert(chatFlowSchedules).values({

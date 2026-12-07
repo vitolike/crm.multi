@@ -78,7 +78,7 @@ export async function getChatAnalytics(companyId: string): Promise<ChatAnalytics
            count(*) FILTER (WHERE m.role IN ('bot','agent'))::int AS bots
     FROM crm_multi.chat_messages m
     JOIN crm_multi.chat_conversations c ON c.id = m.conversation_id
-    WHERE c.company_id = ${companyId} AND m.created_at >= ${since14d}
+    WHERE c.company_id = ${companyId} AND m.created_at >= ${since14d.toISOString()}
     GROUP BY 1 ORDER BY 1
   `);
 

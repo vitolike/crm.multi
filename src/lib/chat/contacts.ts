@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, ne, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import {
   chatTagAutomations,
@@ -127,6 +127,24 @@ export async function resolveChatContact(input: {
     return updated ?? existing;
   }
 
+  // Sem match pelo canal: tenta pelo e-mail do perfil (evita duplicar a pessoa).
+  if (profile.email) {
+    const emailNorm = profile.email.trim().toLowerCase();
+    const [byEmail] = await db
+      .select()
+      .from(leads)
+      .where(and(eq(leads.companyId, companyId), sql`lower(${leads.email}) = ${emailNorm}`))
+      .limit(1);
+    if (byEmail) {
+      const patch: Partial<Lead> = { lastInteractionAt: now, lastActivityAt: now };
+      if (!byEmail.channelUserId) patch.channelUserId = channelUserId;
+      if (!byEmail.chatChannel) patch.chatChannel = channel;
+      if (!byEmail.firstInteractionAt) patch.firstInteractionAt = now;
+      const [updated] = await db.update(leads).set(patch).where(eq(leads.id, byEmail.id)).returning();
+      return updated ?? byEmail;
+    }
+  }
+
   const nicheId = await resolveChatNicheId(companyId, input.nicheId);
   if (!nicheId) return null;
   const stage = await defaultStageForNiche(nicheId);
@@ -183,12 +201,66 @@ export function getContactValue(lead: Lead | null, field: string): unknown {
   return metaOf(lead)[field];
 }
 
-/** Grava um campo do contato (coluna ou metadata/custom field). Retorna o lead atualizado. */
+function earliestDate(a: Date | null | undefined, b: Date | null | undefined): Date | null {
+  if (!a) return b ?? null;
+  if (!b) return a;
+  return a.getTime() <= b.getTime() ? a : b;
+}
+
+/**
+ * Grava um campo do contato (coluna ou metadata/custom field).
+ * E-mail já pertencente a outro contato da empresa faz MERGE (regra ManyChat):
+ * o registro existente vira o canônico e a "casca" atual é neutralizada.
+ */
 export async function setContactField(
   lead: Lead,
   field: string,
   value: unknown,
 ): Promise<Lead> {
+  if (field === "email" && value) {
+    const emailNorm = String(value).trim().toLowerCase();
+    if (emailNorm) {
+      const [other] = await db
+        .select()
+        .from(leads)
+        .where(
+          and(
+            eq(leads.companyId, lead.companyId),
+            sql`lower(${leads.email}) = ${emailNorm}`,
+            ne(leads.id, lead.id),
+          ),
+        )
+        .limit(1);
+      if (other) {
+        const mergedMeta: Record<string, unknown> = {
+          ...metaOf(lead),
+          ...metaOf(other),
+          tags: mergeTags(getContactTags(other), getContactTags(lead)),
+        };
+        const [merged] = await db
+          .update(leads)
+          .set({
+            email: emailNorm,
+            channelUserId: other.channelUserId ?? lead.channelUserId,
+            chatChannel: other.chatChannel ?? lead.chatChannel,
+            firstInteractionAt: earliestDate(other.firstInteractionAt, lead.firstInteractionAt),
+            lastInteractionAt: new Date(),
+            lastActivityAt: new Date(),
+            name: isPlaceholderName(other.name) && !isPlaceholderName(lead.name) ? lead.name : other.name,
+            phone: other.phone ?? lead.phone,
+            metadata: mergedMeta,
+          })
+          .where(eq(leads.id, other.id))
+          .returning();
+        // Neutraliza a casca p/ não duplicar buscas por canal/e-mail.
+        await db
+          .update(leads)
+          .set({ email: null, channelUserId: null, chatChannel: null, metadata: { ...metaOf(lead) } })
+          .where(eq(leads.id, lead.id));
+        return merged ?? other;
+      }
+    }
+  }
   const patch: Record<string, unknown> = { lastActivityAt: new Date() };
   if (field === "name") patch.name = String(value ?? lead.name);
   else if (field === "email") patch.email = value ? String(value).trim().toLowerCase() : lead.email;
