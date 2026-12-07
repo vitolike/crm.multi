@@ -13,13 +13,16 @@ CRM inspirado na navegação/organização do **Salesforce** e na flexibilidade 
 crm-multi/
 ├── db/migrations/
 │   ├── 0001_init_crm_multi.sql   # schema crm_multi + tabelas/índices/trigger
-│   └── 0002_seed.sql             # nichos (iGaming...), empresa demo, leads demo
+│   │   ├── 0002_seed.sql             # nichos (iGaming...), empresa demo, leads demo
+│   │   ├── 0003_users.sql            # usuários/login do painel
+│   │   └── 0004_campaigns.sql       # campanhas + fila de entregas multicanal
 ├── scripts/migrate.mjs           # npm run db:migrate
 ├── src/
 │   ├── app/
 │   │   ├── dashboard/            # estatísticas e leads recentes
 │   │   ├── leads/                # tabela+ filtros, novo, detalhe (timeline)
 │   │   ├── pipeline/             # kanban drag & drop por etapa
+│   │   ├── campaigns/            # campanhas multicanal (lista, nova, detalhe/entregas, editar)
 │   │   ├── niches/ companies/    # CRUDs (funil/campos por nicho; empresa↔nichos)
 │   │   ├── integrations/         # docs da API com curls
 │   │   ├── actions.ts            # Server Actions da UI
@@ -41,6 +44,15 @@ crm-multi/
 | `leads` | `nome, documento, cpf, email, telefone, empresa_id, nicho_id, status/etapa, origem, score, metadata JSONB` |
 | `lead_activities` | Timeline do lead (criação, mudanças de etapa, upserts…) |
 | `api_keys` | Chaves de integração (hash SHA-256, escopo por empresa opcional) |
+| `campaigns` | Campanha multicanal: `channels`/`templates`/`audience` (JSONB), status, agendamento |
+| `campaign_deliveries` | Fila de envios (1 por lead×canal): conteúdo renderizado, status, provedor, erro, tentativas |
+| `lead_fields` (**0006**) | Schema dinâmico de campos do lead por nicho (+ empresa opcional): `key,label,type,required,unique,default_value,options,validation_rules,order,is_active,is_system,show_in_list,filterable`. Valores ficam em `leads.metadata` |
+| `lead_field_audit` (**0006**) | Histórico de mudanças de schema (criou/editou/desativou/reordenou/tipo) com before/after |
+| `lead_imports` (**0006**) | Jobs de importação: linhas mapeadas, progresso por chunk, contagens, erros, hash do arquivo, ator |
+| `lead_exports` (**0006**) | Auditoria + arquivo de exportação (conteúdo, expiração 24h, filtros/colunas usados) |
+| `lead_webhook_mappings` / `lead_webhook_deliveries` (**0006**) | Mapeamento JSON path → campo por provedor/empresa/nicho (segredo em hash) e DLQ de entregas |
+
+**Campanhas:** `channels` ⊂ `whatsapp|email|sms|telegram`, com `templates` por canal (variáveis `{{nome}}`, `{{primeiro_nome}}`, `{{empresa}}`, `{{nicho}}`, `{{status}}`, `{{score}}` e chaves do `metadata` do lead, ex.: `{{player_id}}`) e `audience` sobre leads (empresa/nicho/etapa/origem/busca/`min_score`/`lead_ids`). Ao enviar, cada lead×canal vira uma entrega com o texto já renderizado; sem contato para o canal ou com opt-out (`metadata.optout*`) ela nasce `skipped`. O processamento em lotes é retomável (pausar/retomar/retry) e o agendamento dispara via `POST /api/v1/campaigns/dispatch` (cron externo). Sem credencial do canal no ambiente, a entrega fica `simulated` (nunca marcada como enviada de verdade).
 
 **Deduplicação:** índices únicos parciais por `(empresa, cpf)`, `(empresa, email lower)` e `(empresa, documento)`. O `POST /api/v1/leads` faz **upsert** usando essas chaves (cria ou atualiza; o `metadata` é mesclado). A etapa (`status`) é validada contra o funil do nicho.
 
@@ -91,6 +103,13 @@ Respostas: sucesso `{ success: true, data }`; paginação `{ ..., pagination: { 
 | POST | `/api/v1/leads` | **Upsert** por CPF/e-mail/documento (201 criado · 200 atualizado, `data.action`) |
 | POST | `/api/v1/leads/batch` | Lote até 500 leads |
 | GET/PATCH/DELETE | `/api/v1/leads/:id` | Detalhe / atualiza / remove |
+| GET/POST | `/api/v1/campaigns?q=&company_id=&niche_id=&status=&channel=&page=&limit=` | Lista (com stats) / cria campanha multicanal |
+| GET/PATCH/DELETE | `/api/v1/campaigns/:id` | Detalhe+stats / edita rascunho-agendada / remove |
+| POST | `/api/v1/campaigns/:id/send` `{limit}` | Enfileira e envia lote (retomável até `remaining=0`) |
+| POST | `/api/v1/campaigns/:id/{pause,resume,cancel,retry}` | Pausa / retoma / cancela / reenvia falhas |
+| POST | `/api/v1/campaigns/:id/schedule` `{scheduled_at}` | Agenda campanha |
+| GET | `/api/v1/campaigns/:id/deliveries?channel=&status=&page=&limit=` | Entregas (fila/status/provedor/erro) |
+| POST | `/api/v1/campaigns/dispatch` `{limit}` | Cron: agendadas vencidas + lotes `sending` pendentes |
 
 ### Exemplo iGaming (curl)
 
@@ -102,7 +121,7 @@ curl -X POST http://localhost/api/v1/leads \
     "company_id": "<empresa-uuid>",
     "niche_id": "<nicho-igaming-uuid>",
     "name": "Ana Beatriz Souza",
-    "cpf": "11111111111",
+    "cpf": "52998224725",
     "email": "ana.souza@example.com",
     "phone": "+5511999990001",
     "status": "primeiro_deposito",
@@ -121,6 +140,44 @@ curl -X POST http://localhost/api/v1/leads \
 ```
 
 Descubra os IDs com `GET /api/v1/companies` e `GET /api/v1/niches`. A tela **Integrações / API** do painel mostra esses exemplos já preenchidos com os IDs do ambiente.
+
+## Integrações (catálogo de provedores)
+
+Tela **Integrações** (`/integrations`): catálogo orientado a dados dos provedores disponíveis, com busca e filtros por canal/status. O catálogo é definido em `src/lib/integrations/registry.ts` (nova integração = uma entrada lá + validador/envio); o **status é por empresa** e as credenciais ficam criptografadas (AES-256-GCM, chave de `INTEGRATION_ENCRYPTION_KEY` ou `AUTH_SECRET`) em `crm_multi.provider_connections` (**migration 0005** — rode `npm run db:migrate`).
+
+| Provedor | Canal | Validação no wizard |
+|---|---|---|
+| Resend | E-mail | `GET /domains` (403 = chave só de envio, aceita com aviso) |
+| Amazon SES | E-mail | `GetAccount` v2 assinado (SigV4, sem SDK) |
+| SMTP | E-mail | handshake + login (`verify`) |
+| Brevo | SMS | `GET /v3/account` |
+| Twilio | SMS | `GET /Accounts/{sid}` |
+| WhatsApp Meta | WhatsApp | `GET /{phone-number-id}` na Graph API |
+| Telegram Bot | Telegram | `getMe` |
+
+Fluxo: card → wizard (`/integrations/[provider]`) por etapas (credenciais → remetente → revisar), com **Salvar rascunho** (status *Em configuração*) ou **Testar e conectar** (valida ao vivo; sucesso = *Conectada*, falha = *Erro* com a mensagem do provedor). Vários provedores por canal podem coexistir; nas campanhas vale a ordem do registry, com **fallback automático apenas em erro transitório** (timeout/rede, 429, 5xx) — erro de conteúdo falha sem tentar o próximo. Sem provedor conectado (nem no banco, nem via `.env` legado), o canal roda **simulado**. Segredo em branco no wizard = manter o salvo; desconectar apaga a conexão.
+
+## Campanhas (SMS, WhatsApp, e-mail, Telegram)
+
+Tela **Campanhas**: crie configurando empresa/nicho, canais, mensagem de cada canal (com variáveis do lead) e público (etapa/origem/busca/score mínimo, com prévia de quantos leads entram e quantos têm contato por canal). Salve como rascunho, agende ou envie na hora; no detalhe você acompanha as entregas (pendente/enviada/simulada/falhou/ignorada), pausa/retoma, cancela, reenvia falhas e duplica.
+
+Provedores: prefira conectar pelo wizard em **Integrações** (credencial por empresa, no banco). As variáveis do `.env`/`.env.local` (ver `.env.example`) seguem como **fallback global**; canal sem provedor roda **simulado**:
+
+| Canal | Real | Alternativa |
+|---|---|---|
+| E-mail | Resend / Amazon SES / SMTP (`SMTP_HOST/PORT/USER/PASS`, `EMAIL_FROM`) | `EMAIL_WEBHOOK_URL` (POST JSON) |
+| WhatsApp | Meta Cloud API (`WHATSAPP_ACCESS_TOKEN` + `WHATSAPP_PHONE_NUMBER_ID`) | `WHATSAPP_WEBHOOK_URL` (POST JSON) |
+| SMS | Brevo / Twilio (`TWILIO_ACCOUNT_SID/AUTH_TOKEN`, `FROM` ou `MESSAGING_SERVICE_SID`) | `SMS_WEBHOOK_URL` (POST JSON) |
+| Telegram | Bot API (`TELEGRAM_BOT_TOKEN`); destinatário = `metadata.telegram_chat_id` do lead | — |
+
+Agendamento/cron (a cada minuto, processa agendadas vencidas e continua lotes):
+
+```bash
+curl -X POST http://localhost/api/v1/campaigns/dispatch \
+  -H "Authorization: Bearer $CRM_API_KEY" -H "Content-Type: application/json" -d '{ "limit": 100 }'
+```
+
+> WhatsApp (Meta): o envio usa mensagem de texto simples — válido dentro da janela de 24h da conversa; fora dela a Meta exige template aprovado (troque o payload em `src/lib/campaign-providers.ts` para `type:"template"`). O envio em lote é síncrono por chamada (limitado por `limit`); para volumes muito grandes, rode o `dispatch` via cron ou mova `processCampaignBatch` para uma fila (ex.: BullMQ/Redis).
 
 ## Login e perfis (painel web)
 
@@ -141,17 +198,156 @@ npm run auth:seed-admin   # cria/atualiza o admin inicial
 
 Variáveis: `AUTH_SECRET` (segredo de assinatura da sessão, obrigatório) e `AUTH_COOKIE_SECURE=true` apenas se quiser forçar o cookie `Secure`.
 
+## Aplicações (módulo admin de edição)
+
+Tela **Aplicações** (`/admin/apps`, item *Aplicações* no grupo Sistema da sidebar) e API
+`/api/admin/apps/*` para **somente `admin`** — a checagem acontece no middleware (redirect),
+na página e, principalmente, em todas as rotas da API via `requireAdminApi` (sessão do painel;
+401 sem sessão, 403 para `operator`/`viewer`, com proteção CSRF por Origin nas mutações).
+Usuários são `crm_multi.users` com sessão HMAC, como no resto do painel.
+
+| Tabela | Papel |
+|---|---|
+| `applications` | Cadastro editável: `name` (único case-insensitive), `description`, `version` semântica, `status` (`active`/`inactive`/`draft`), `icon_url`, `settings`/`metadata` JSONB, `updated_by`, `updated_at` |
+| `app_versions` | Snapshot imutável por edição: `version_number` sequencial por app, `semver`, `snapshot`, `change_summary`, `source_version_id` (origem quando nasce de rollback), `created_by` |
+| `app_audit_log` | Trilha campo a campo: `user_id`, `action` (`created`/`updated`/`status_changed`/`rollback`), `field`, `old_value`, `new_value`, `created_at` |
+
+Modelo em `src/db/schema.ts`; migration canônica **`0007_admin_apps.sql`** (rode `npm run db:migrate`).
+A migration também semeia as 3 aplicações iniciais do workspace (CRM Multi, iGaming App
+(Twenty) e Integration Service) já com versão 1 e auditoria. Novas aplicações podem ser
+cadastradas pela tela **Nova aplicação** (`/admin/apps/nova`, botão na listagem) ou por
+`POST /api/admin/apps` — nascem com a versão 1 no histórico e o registro de auditoria do
+cadastro na mesma transação.
+
+| Método | Rota | Descrição |
+|---|---|---|
+| GET | `/api/admin/apps?q=&status=&page=&limit=` | Lista paginada/filtrável (nome/descrição, status) |
+| POST | `/api/admin/apps` | Cadastra nova aplicação (201; nasce com versão 1 + auditoria; nome duplicado = 409) |
+| POST | `/api/admin/apps/icon-upload` | Upload binário do ícone (multipart, campo `file`; PNG/SVG ≤512 KB validados pelos bytes) — devolve data URI para o formulário |
+| GET | `/api/admin/apps/:id` | Detalhe |
+| PUT | `/api/admin/apps/:id` | Edição completa — exige `expected_updated_at` |
+| PATCH | `/api/admin/apps/:id/status` | Ativa/desativa (ou volta a rascunho) |
+| GET | `/api/admin/apps/:id/history` | Versões com diff vs. anterior + auditoria |
+| POST | `/api/admin/apps/:id/rollback` `{version_id \| version_number}` | Reverte criando **nova** versão |
+
+Regras (Zod em `src/lib/validators.ts`, servidor sempre valida): `name` 3–100 e único;
+`description` ≤ 500; `version` semântica `x.y.z`; `status` no enum; ícone por URL de imagem
+(PNG/SVG/JPG/WebP), data URI base64 de até 512 KB, ou **upload de arquivo PNG/SVG** pelo
+endpoint `icon-upload` (validação pela assinatura/conteúdo dos bytes — assinatura PNG ou SVG
+sem `<script>`/handlers — com conversão para data URI; o servidor nunca busca URL externa,
+sem SSRF). O upload sozinho não persiste: o data URI entra no formulário e é salvo/versionado
+como qualquer outro campo;
+`settings`/`metadata` objetos JSON com teto de tamanho. **Concorrência otimista:** o `PUT`
+exige o `updated_at` visto na tela; se outro admin salvou antes, a API responde **409** com o
+`current_updated_at` e a tela pede recarregar. Cada salvamento roda em **uma transação**
+(aplicação + snapshot em `app_versions` + linhas em `app_audit_log`); rollback idêntico ao
+estado atual responde 422. Respostas usam o envelope do projeto (`{success, data, message?, error}`).
+
+Na tela de edição (`/admin/apps/:id`): abas **Dados Gerais**, **Configurações** e **Metadados**
+(JSON com validação em tempo real), **Preview** ao vivo antes de salvar, confirmação com o diff
+campo a campo antes de gravar e aba **Histórico** com versões, diffs, auditoria e rollback
+confirmado. A listagem tem busca, filtro por status, paginação e ativar/desativar com confirmação.
+O cadastro (`/admin/apps/nova`) usa as mesmas regras, preview ao vivo e modal de confirmação;
+ao criar, a tela abre a edição da aplicação recém-cadastrada.
+
+Arquivos do módulo:
+
+```
+db/migrations/0007_admin_apps.sql        tabelas + constraints + seed
+src/lib/admin-apps-domain.ts             lógica pura (snapshot/diff/rollback/ícone/concorrência)
+src/lib/admin-apps.ts                    serviço transacional + guard requireAdminApi
+src/app/api/admin/apps/**                rotas REST (admin)
+src/app/admin/apps/**                    listagem, nova e edição (server components)
+src/components/admin-app-create-form.tsx formulário de cadastro (validação + preview + confirmação)
+src/components/admin-app-icon-field.tsx  campo de ícone: URL/data URI/upload PNG-SVG
+src/components/admin-app-form.tsx        formulário com abas, preview, histórico e modais
+src/components/admin-app-status-toggle.tsx  ativar/desativar a partir da listagem
+src/lib/__tests__/admin-apps-*.test.ts   testes de domínio, schemas e integração com banco
+```
+
+Testes: `npm test` (domínio, Zod e contrato HTTP das rotas com RBAC — não precisa de banco).
+A integração com PostgreSQL real é opt-in e limpa os próprios dados ao final:
+
+```bash
+npm run db:migrate   # aplica a 0007
+ADMIN_APPS_DB_TEST=1 npx vitest run src/lib/__tests__/admin-apps-db.integration.test.ts
+```
+
+Para estender: novo campo editável = coluna em `applications` + chave em `ApplicationFields`
+(`src/db/schema.ts`) + label em `APP_FIELD_LABELS` + regra no schema Zod + aba/campo no
+formulário — diff, versão e auditoria passam a cobri-lo automaticamente.
+
+## Leads: importação, exportação, campos dinâmicos, paginação e webhooks
+
+Rode `npm run db:migrate` (aplica a **0006**, com backfill de `niches.custom_fields` → `lead_fields`).
+
+**Campos dinâmicos (`/settings/lead-fields`, admin).** O schema efetivo de um nicho/empresa mescla o legado
+(`niches.custom_fields`) com `lead_fields` (globais do nicho, depois específicos da empresa sobrescrevendo por
+`key`). Tipos: `text|email|phone|number|date|select|multiselect|checkbox|textarea|url` (`boolean` legado vira
+`checkbox`), com `required`/`unique` (por empresa)/`default_value`/`options`/regras (`min,max,min_length,
+max_length,regex,mask`), ordem via drag & drop ou setas e flags `show_in_list`/`filterable`. Desativar preserva
+dados; excluir só sem dados. Toda mudança é auditada. Os **valores** seguem em `leads.metadata` (JSONB com GIN
+da 0001 — sem coluna duplicada nem rewrite da tabela) e a API os expõe como `custom_fields` (metadata sem
+`tags`/`follow_up_at`/`optout*`); o formulário renderiza os campos do schema na ordem e valida no servidor.
+REST: `GET/POST /api/v1/lead-fields`, `PATCH/DELETE /api/v1/lead-fields/:id`, `POST /api/v1/lead-fields/reorder`.
+
+**Importação (`/import`, wizard em 5 etapas).** Origem: arquivo `.csv/.tsv/.txt/.xlsx/.xls/.json` (20 MB,
+BOM/delimitador `, ; tab |` detectados ou manuais, linha do cabeçalho configurável), colar texto ou colar JSON.
+Prévia (20 linhas) → mapeamento de colunas para campos nativos, dinâmicos, `tags`/`external_id`, ignorar ou
+**criar campo novo inline** → deduplicação configurável (`auto|email|phone|cpf|document|external_id|email+phone`
+× `skip|update|create`) → pré-validação linha a linha → execução em **fila por chunks de 500**
+(`POST /api/imports` cria o job; `POST /api/imports/:id/dispatch` processa o próximo chunk — retomável;
+`GET /api/imports/:id` para polling) → relatório com totais e **download do CSV de erros**. Normalizações:
+e-mail minúsculo, telefone E.164 (`+55…` assumido sem DDI), tags minúsculas; células são anti-CSV-injection na
+saída. Limites por env: `LEAD_IMPORT_MAX_ROWS` (padrão 100000). Auditoria em `lead_imports` (ator, hash SHA-256
+do arquivo, contagens).
+
+**Exportação (botão Exportar na lista, sessão do painel).** Formatos `csv` (BOM Excel, delimitador escolhível),
+`xlsx` (cabeçalho estilizado + autofilter + freeze), `json`, `txt`, `tsv`; seleção de colunas (nativas +
+dinâmicas, “incluir inativos”), respeitando busca/filtros/ordenação atuais e nome
+`leads_{empresa}_{AAAAMMDD_HHmm}.{ext}`. Pequeno (≤ `LEAD_EXPORT_SYNC_THRESHOLD`, padrão 10000) gera na hora;
+grande fica `queued` (**202**) e conclui com `POST /api/export/:id/dispatch`, com download em
+`GET /api/export/:id` (válido por 24h). Tudo auditado em `lead_exports` com rate limit
+`LEAD_EXPORT_RATE_LIMIT_PER_HOUR` (padrão 10/h/usuário). O legado `GET /api/export?format=&columns=&delimiter=`
+continua funcionando sobre o mesmo motor.
+
+**Paginação e listagem.** Server-side com estado na URL (deep-link/refresh): busca com **debounce de 300ms**,
+filtros empresa/nicho/etapa/origem/tag/período e campos `filterable` (`cf_<campo>=valor`), ordenação por coluna
+(`sort/order`), seletor 10/25/50/100, “ir para página”, contador `X–Y de Z` e colunas `show_in_list`.
+`GET /api/v1/leads` aceita `per_page` (alias de `limit`), `sort`, `order`, `tag`, `created_from/to`, `cf_*` e
+**cursor** (`pagination.next_cursor`, para volumes grandes); o `COUNT(*)` é cacheado por 15s por filtros
+(invalidado em escritas). Índices da 0001 cobrem empresa/nicho/status/created_at/GIN(metadata)/unicidades;
+índices extras podem ser criados **concorrentes** em operação (comandos comentados na 0006).
+
+**Inputs (design system).** Componentes em `src/components/form-fields.tsx` (`TextInput`, `EmailInput`,
+`PhoneInput`, `SelectInput`, `MultiSelectInput`, `CheckboxInput`/`SwitchInput`, `RadioGroupInput`,
+`TextareaInput`, `DateInput`, `NumberInput`, `UrlInput`, `TagInput`, `FileInput`, `PasswordInput`,
+`DynamicFieldInput`): label associado, `required`+`aria-required`+asterisco, `aria-describedby`/`aria-invalid`,
+erro `role="alert"`, tamanhos `sm/md/lg`, autocomplete correto, telefone `type=tel` (nunca `number` para
+telefone/CEP), foco visível e WCAG 2.1 AA. `npm run check:inputs` impede inputs nativos novos fora do design
+system (arquivos legados têm baseline que só pode diminuir).
+
+**Webhooks de entrada.** `POST /api/v1/leads/webhook/{provider}` (ManyChat, Zapier, Make, Typeform, Google
+Forms, custom) com segredo em `x-webhook-secret`/`Authorization: Bearer` — o segredo identifica
+empresa+nicho no mapeamento cadastrado em **Campos do lead → Webhooks de entrada** (ou `lead_webhook_mappings`).
+Mapeamento JSON path → campo (`custom:<key>` p/ dinâmicos; ManyChat: `payload.user` desembrulado e
+`first_name+last_name` → nome). Faz upsert com a mesma deduplicação da API; falhas viram DLQ em
+`lead_webhook_deliveries` e são reprocessadas por `POST /api/v1/leads/webhook/{provider}/dispatch`.
+
 ## Telas
 
 - **Dashboard** — KPIs, por etapa, por nicho e leads recentes.
 - **Leads** — tabela com busca/filtros (empresa, nicho, etapa, origem), detalhe com timeline, edição e campos do nicho renderizados dinamicamente.
 - **Pipeline** — kanban por etapa com drag & drop.
+- **Campanhas** — criação multicanal (SMS/WhatsApp/e-mail/Telegram) com templates por canal, audiência com prévia, agendamento, envio em lotes e relatório de entregas.
 - **Nichos** — CRUD com editor de funil (`chave | rótulo | cor` por linha) e de campos customizáveis (JSON).
 - **Empresas** — CRUD com vínculo a nichos.
 - **Topo** — seletor global de empresa/nicho (cookie) + busca global de leads (⌘K).
 - **Detalhe do lead** — tags e follow-up (em `metadata`), nota livre na timeline; tags aparecem na lista.
 - **Dashboard** — seções de follow-ups vencidos/para hoje e atividade recente.
-- **Importar** (`/import`) — CSV por arquivo ou colar (colunas `nome,email,cpf,telefone,documento`), com prévia e deduplicação; **Exportar CSV** na lista de leads (`/api/export`, sessão do painel).
+- **Importar** (`/import`) — wizard CSV/TXT/Excel/JSON/colar com prévia, mapeamento (incl. criar campo), dedup configurável e relatório de erros; jobs via `/api/imports`.
+- **Campos do lead** (`/settings/lead-fields`, admin) — CRUD/reordenação/validação de campos dinâmicos por nicho/empresa com preview, auditoria e mapeamentos de webhook; reflete em form, importação e exportação.
+- **Exportar** (diálogo na lista de leads) — CSV/Excel/JSON/TXT/TSV com colunas escolhíveis, filtros atuais, arquivo em 24h e auditoria (`/api/export/jobs`, `/api/export/:id`).
 - **Pipeline** — busca rápida nos cards; **score automático** no upsert quando não informado (contato completo + sinais do nicho, ex.: `primeiro_deposito`).
 
 ## Scripts
@@ -164,3 +360,5 @@ Variáveis: `AUTH_SECRET` (segredo de assinatura da sessão, obrigatório) e `AU
 | `npm run db:migrate` | Aplica `db/migrations/*.sql` (idempotente) + registra a 1ª chave de `CRM_API_KEYS` em `api_keys` |
 | `npm run db:studio` | Drizzle Studio (introspecção do schema `crm_multi`) |
 | `npm run auth:seed-admin` | Cria/atualiza o usuário admin (de `ADMIN_*` no `.env.local`) |
+| `npm test` | Testes Vitest (domínio/schemas/rotas; integração com banco é opt-in via `ADMIN_APPS_DB_TEST=1`) |
+| `npm run check:inputs` | Garante que inputs novos usam o design system (`src/components/form-fields.tsx`) |

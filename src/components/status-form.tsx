@@ -3,7 +3,8 @@
 import { useActionState } from "react";
 import { ArrowRight } from "lucide-react";
 import type { Stage } from "@/db/schema";
-import { updateLeadStatusFormAction, type FormState } from "@/app/actions";
+import { updateLeadStatusFormAction } from "@/app/actions";
+import type { FormState } from "@/lib/form-state";
 
 const initialState: FormState = {};
 

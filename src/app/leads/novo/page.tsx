@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { UserPlus } from "lucide-react";
 import { DbErrorPanel } from "@/components/db-error";
 import { LeadForm } from "@/components/lead-form";
+import { listAllEffectiveLeadFields } from "@/lib/lead-fields";
 import { getScope } from "@/lib/scope";
 import { listCompanies, listNiches } from "@/lib/services";
 
@@ -11,11 +12,15 @@ export const dynamic = "force-dynamic";
 export default async function NovoLeadPage() {
   const scope = await getScope();
   if (scope.role === "viewer") redirect("/leads");
-  let companies, niches;
+  let companies, niches, fieldDefs;
   try {
     const [companyRows, nicheRows] = await Promise.all([listCompanies(), listNiches()]);
     companies = companyRows.map(({ company }) => company);
     niches = nicheRows;
+    fieldDefs = await listAllEffectiveLeadFields(
+      niches.map((n) => n.id),
+      companies.map((c) => c.id),
+    ).catch(() => []);
   } catch (err) {
     console.error("[leads/novo]", err);
     return <DbErrorPanel />;
@@ -53,6 +58,7 @@ export default async function NovoLeadPage() {
           <LeadForm
             companies={companies}
             niches={niches}
+            fieldDefs={fieldDefs}
             defaultCompanyId={scope.companyId}
             defaultNicheId={scope.nicheId}
           />

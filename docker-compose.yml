@@ -34,6 +34,12 @@ services:
 
   db:
     image: postgres:16-alpine
+    command: ["postgres",
+      "-c", "shared_buffers=512MB",
+      "-c", "effective_cache_size=4GB",
+      "-c", "work_mem=32MB",
+      "-c", "max_parallel_workers_per_gather=2",
+      "-c", "dynamic_shared_memory_type=mmap"]
     ports:
       - "5433:5432"
     volumes:

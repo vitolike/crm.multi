@@ -64,15 +64,21 @@ export function PipelineBoard({ stages, leads: initialLeads, canEdit = true }: P
 
   return (
     <div>
-      <div className="relative mb-4 max-w-sm">
-        <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-zinc-500" aria-hidden />
-        <input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Filtrar cards por nome, e-mail ou telefone…"
-          className="field-input rounded-full !pl-9"
-          aria-label="Filtrar cards do pipeline"
-        />
+      <div className="card-panel mb-4 flex flex-wrap items-center gap-2.5 p-3">
+        <div className="relative min-w-[230px] max-w-sm flex-1">
+          <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-zinc-500" aria-hidden />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filtrar cards por nome, e-mail ou telefone…"
+            className="field-input h-11 rounded-full !pl-9"
+            aria-label="Filtrar cards do pipeline"
+          />
+        </div>
+        <p className="ml-auto text-[13px] text-zinc-400" role="status">
+          <span className="font-semibold text-zinc-100 tabular-nums">{visibleLeads.length}</span> de{" "}
+          <span className="tabular-nums">{leads.length}</span> card(s) · {stages.length} etapa(s)
+        </p>
       </div>
       {error && (
         <div className="mb-4 rounded-xl border border-red-400/30 bg-red-400/10 px-4 py-3 text-sm text-red-300">{error}</div>

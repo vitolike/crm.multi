@@ -7,6 +7,7 @@ import { LeadForm } from "@/components/lead-form";
 import { StatusChip } from "@/components/status-chip";
 import { StatusForm } from "@/components/status-form";
 import { formatDate, formatMetadataValue, initials, maskCpf } from "@/lib/format";
+import { listAllEffectiveLeadFields, listEffectiveLeadFields } from "@/lib/lead-fields";
 import { getScope } from "@/lib/scope";
 import { getLeadDetail, listCompanies, listLeadActivities, listNiches } from "@/lib/services";
 
@@ -30,7 +31,7 @@ export default async function LeadDetailPage({
         : null;
   const errorParam = typeof sp.error === "string" ? sp.error : null;
 
-  let detail, activities, companies, niches;
+  let detail, activities, companies, niches, fieldDefs, leadDefs;
   try {
     [detail, activities, companies, niches] = await Promise.all([
       getLeadDetail(id),
@@ -38,6 +39,13 @@ export default async function LeadDetailPage({
       listCompanies().then((rows) => rows.map(({ company }) => company)),
       listNiches(),
     ]);
+    fieldDefs = await listAllEffectiveLeadFields(
+      niches.map((n) => n.id),
+      companies.map((c) => c.id),
+    ).catch(() => []);
+    leadDefs = detail.niche
+      ? await listEffectiveLeadFields(detail.niche.id, detail.lead.companyId).catch(() => [])
+      : [];
   } catch (err) {
     const message = err instanceof Error ? err.message : "";
     if (message.includes("nao encontrado")) return notFound();
@@ -48,7 +56,7 @@ export default async function LeadDetailPage({
   const { lead, company, niche } = detail;
   const { role } = await getScope();
   const canEdit = role === "admin" || role === "operator";
-  const defs = niche?.customFields ?? [];
+  const defs = leadDefs?.length ? leadDefs : (niche?.customFields ?? []);
   const defByKey = new Map(defs.map((d) => [d.key, d]));
   const extraMetaKeys = Object.keys(lead.metadata ?? {}).filter((k) => !defByKey.has(k));
 
@@ -149,7 +157,7 @@ export default async function LeadDetailPage({
             <h2 className="mb-4 flex items-center gap-2 text-base font-bold">
               <PencilLine className="h-4 w-4 text-blue-300" aria-hidden /> Editar lead
             </h2>
-            <LeadForm companies={companies} niches={niches} initial={lead} />
+            <LeadForm companies={companies} niches={niches} fieldDefs={fieldDefs} initial={lead} />
           </section>
           )}
 

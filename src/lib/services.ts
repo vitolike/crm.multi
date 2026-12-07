@@ -1,4 +1,4 @@
-import { and, count, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import {
   DEFAULT_STAGES,
@@ -13,10 +13,16 @@ import {
   type Niche,
 } from "@/db/schema";
 import { conflict, notFound, unprocessable } from "./errors";
+import { assertCustomValues } from "./lead-fields";
+import {
+  dedupValues,
+  extractCustomFields,
+  normalizeTags,
+  type DedupKeyStrategy,
+} from "./leads-io";
 import {
   slugify,
   type LeadCreateInput,
-  type LeadListQuery,
   type LeadPatchInput,
   type NicheCreateInput,
 } from "./validators";
@@ -71,6 +77,8 @@ export function leadToApi(l: Lead) {
     assigned_to: l.assignedTo,
     notes: l.notes,
     metadata: l.metadata ?? {},
+    // custom_fields = metadata sem chaves de sistema (tags, follow_up_at, optout*).
+    custom_fields: extractCustomFields(l.metadata),
     last_activity_at: l.lastActivityAt,
     created_at: l.createdAt,
     updated_at: l.updatedAt,
@@ -133,7 +141,7 @@ async function recordActivity(
     .where(eq(leads.id, leadId));
 }
 
-async function findDuplicate(
+export async function findDuplicate(
   companyId: string,
   keys: { cpf?: string | null; email?: string | null; document?: string | null },
   excludeId?: string,
@@ -154,6 +162,59 @@ async function findDuplicate(
     .where(and(or(...conditions), excludeId ? sql`${leads.id} <> ${excludeId}` : undefined))
     .limit(1);
   return rows[0];
+}
+
+/**
+ * Busca de duplicado por estrategia (importacao/webhook): auto (cpf/email/
+ * documento), email, phone (E.164), cpf, document, external_id
+ * (metadata.external_id) ou email+phone (qualquer uma casa).
+ */
+export async function findLeadByDedup(
+  companyId: string,
+  strategy: DedupKeyStrategy,
+  lead: {
+    email?: unknown;
+    phone?: unknown;
+    cpf?: unknown;
+    document?: unknown;
+    metadata?: Record<string, unknown> | null;
+  },
+  excludeId?: string,
+): Promise<Lead | undefined> {
+  const v = dedupValues(strategy, lead);
+  const conditions = [];
+  if (v.email) {
+    conditions.push(sql`lower(${leads.email}) = lower(${v.email})`);
+  }
+  if (v.phone) {
+    conditions.push(eq(leads.phone, v.phone));
+  }
+  if (v.cpf) conditions.push(eq(leads.cpf, v.cpf));
+  if (v.document) conditions.push(eq(leads.document, v.document));
+  if (v.externalId) {
+    conditions.push(sql`${leads.metadata}->>'external_id' = ${v.externalId}`);
+  }
+  if (conditions.length === 0) return undefined;
+  const rows = await db
+    .select()
+    .from(leads)
+    .where(
+      and(
+        eq(leads.companyId, companyId),
+        or(...conditions),
+        excludeId ? sql`${leads.id} <> ${excludeId}` : undefined,
+      ),
+    )
+    .limit(1);
+  return rows[0];
+}
+
+/* Cache curto de COUNT(*) da listagem (TTL 15s por conjunto de filtros).
+   Evita COUNT caro em paginacao repetida; invalidado em qualquer escrita. */
+const leadCountCache = new Map<string, { total: number; expires: number }>();
+const LEAD_COUNT_TTL_MS = 15_000;
+export function invalidateLeadCountCache() {
+  leadCountCache.clear();
 }
 
 function isUniqueViolation(err: unknown): boolean {
@@ -374,22 +435,92 @@ export async function deleteCompany(id: string): Promise<void> {
 /* Leads                                                                  */
 /* ===================================================================== */
 
+export interface LeadListParams {
+  q?: string;
+  company_id?: string;
+  niche_id?: string;
+  status?: string;
+  source?: string;
+  /** Filtro por tag (metadata.tags, case-insensitive). */
+  tag?: string;
+  /** Filtros por campo dinamico: { key: valor exato em custom_fields }. */
+  custom_filters?: Record<string, string>;
+  page?: number;
+  limit?: number;
+  sort?: "created_at" | "updated_at" | "last_activity_at" | "name" | "email" | "score" | "status";
+  order?: "asc" | "desc";
+  created_from?: string;
+  created_to?: string;
+  /** Cursor opaco (created_at+id); quando presente, page e ignorado. */
+  cursor?: string;
+}
+
 export interface LeadListResult {
   items: Lead[];
   total: number;
   page: number;
   limit: number;
   pages: number;
+  next_cursor?: string | null;
 }
 
-export async function listLeads(q: LeadListQuery): Promise<LeadListResult> {
+const SORT_COLUMNS = {
+  created_at: leads.createdAt,
+  updated_at: leads.updatedAt,
+  last_activity_at: leads.lastActivityAt,
+  name: leads.name,
+  email: leads.email,
+  score: leads.score,
+  status: leads.status,
+} as const;
+
+const DEFAULT_SORT_ORDER: Record<string, "asc" | "desc"> = {
+  created_at: "desc",
+  updated_at: "desc",
+  last_activity_at: "desc",
+  name: "asc",
+  email: "asc",
+  score: "desc",
+  status: "asc",
+};
+
+export function encodeLeadCursor(createdAt: Date, id: string): string {
+  return Buffer.from(JSON.stringify({ v: createdAt.toISOString(), id }), "utf8").toString("base64url");
+}
+
+export function decodeLeadCursor(cursor: string): { v: string; id: string } | null {
+  try {
+    const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as { v?: unknown; id?: unknown };
+    if (typeof parsed.v !== "string" || typeof parsed.id !== "string") return null;
+    if (Number.isNaN(new Date(parsed.v).getTime())) return null;
+    return { v: parsed.v, id: parsed.id };
+  } catch {
+    return null;
+  }
+}
+
+function parseListDate(value: string | undefined, field: string): Date | undefined {
+  if (!value) return undefined;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) throw unprocessable(`Filtro ${field} invalido (use ISO, ex.: 2026-01-01).`);
+  return d;
+}
+
+export async function listLeads(params: LeadListParams): Promise<LeadListResult> {
+  const page = Math.max(1, params.page ?? 1);
+  const limit = Math.min(10000, Math.max(1, params.limit ?? 50));
+  const sort = params.sort ?? "created_at";
+  const order = params.order ?? DEFAULT_SORT_ORDER[sort] ?? "desc";
+  const sortColumn = SORT_COLUMNS[sort] ?? leads.createdAt;
+  const dir = order === "desc" ? desc : asc;
+
   const conditions = [];
-  if (q.company_id) conditions.push(eq(leads.companyId, q.company_id));
-  if (q.niche_id) conditions.push(eq(leads.nicheId, q.niche_id));
-  if (q.status) conditions.push(eq(leads.status, q.status));
-  if (q.source) conditions.push(eq(leads.source, q.source));
-  if (q.q) {
-    const term = `%${q.q}%`;
+  if (params.company_id) conditions.push(eq(leads.companyId, params.company_id));
+  if (params.niche_id) conditions.push(eq(leads.nicheId, params.niche_id));
+  if (params.status) conditions.push(eq(leads.status, params.status));
+  if (params.source) conditions.push(eq(leads.source, params.source));
+  if (params.q) {
+    const term = `%${params.q}%`;
     conditions.push(
       or(
         ilike(leads.name, term),
@@ -400,21 +531,80 @@ export async function listLeads(q: LeadListQuery): Promise<LeadListResult> {
       ),
     );
   }
-  const where = conditions.length ? and(...conditions) : undefined;
-  const offset = (q.page - 1) * q.limit;
+  if (params.tag) {
+    conditions.push(
+      sql`EXISTS (
+        SELECT 1 FROM jsonb_array_elements_text(coalesce(${leads.metadata}->'tags', '[]'::jsonb)) AS t(v)
+        WHERE lower(t.v) = lower(${params.tag})
+      )`,
+    );
+  }
+  for (const [key, value] of Object.entries(params.custom_filters ?? {})) {
+    if (value) conditions.push(sql`${leads.metadata}->>${key} = ${value}`);
+  }
+  const from = parseListDate(params.created_from, "created_from");
+  const to = parseListDate(params.created_to, "created_to");
+  if (from) conditions.push(sql`${leads.createdAt} >= ${from}`);
+  if (to) conditions.push(sql`${leads.createdAt} <= ${to}`);
 
-  const [items, totalRows] = await Promise.all([
-    db
+  const where = conditions.length ? and(...conditions) : undefined;
+
+  // COUNT cacheado por filtros (TTL curto; invalidado em escritas).
+  const cacheKey = JSON.stringify([
+    params.company_id ?? "",
+    params.niche_id ?? "",
+    params.status ?? "",
+    params.source ?? "",
+    params.q ?? "",
+    params.tag ?? "",
+    params.custom_filters ?? {},
+    params.created_from ?? "",
+    params.created_to ?? "",
+  ]);
+  const cached = leadCountCache.get(cacheKey);
+  let total: number;
+  if (cached && cached.expires > Date.now()) {
+    total = cached.total;
+  } else {
+    const [totalRows] = await db.select({ value: count() }).from(leads).where(where);
+    total = totalRows?.value ?? 0;
+    leadCountCache.set(cacheKey, { total, expires: Date.now() + LEAD_COUNT_TTL_MS });
+  }
+  const pages = Math.max(1, Math.ceil(total / limit));
+
+  // Modo cursor (sort=created_at): busca limit+1 p/ saber se ha proxima pagina.
+  const cursor = params.cursor ? decodeLeadCursor(params.cursor) : null;
+  if (params.cursor && !cursor) throw unprocessable("Cursor invalido.");
+  if (cursor) {
+    const cmp = order === "desc" ? "<" : ">";
+    const cursorCond = sql`(${leads.createdAt}, ${leads.id}) ${sql.raw(cmp)} (${cursor.v}::timestamptz, ${cursor.id}::uuid)`;
+    const rows = await db
       .select()
       .from(leads)
-      .where(where)
-      .orderBy(desc(leads.createdAt))
-      .limit(q.limit)
-      .offset(offset),
-    db.select({ value: count() }).from(leads).where(where),
-  ]);
-  const total = totalRows[0]?.value ?? 0;
-  return { items, total, page: q.page, limit: q.limit, pages: Math.max(1, Math.ceil(total / q.limit)) };
+      .where(where ? and(where, cursorCond) : cursorCond)
+      .orderBy(dir(leads.createdAt), dir(leads.id))
+      .limit(limit + 1);
+    const items = rows.slice(0, limit);
+    const last = items[items.length - 1];
+    return {
+      items,
+      total,
+      page,
+      limit,
+      pages,
+      next_cursor: rows.length > limit && last ? encodeLeadCursor(last.createdAt, last.id) : null,
+    };
+  }
+
+  const offset = (page - 1) * limit;
+  const items = await db
+    .select()
+    .from(leads)
+    .where(where)
+    .orderBy(dir(sortColumn), dir(leads.id))
+    .limit(limit)
+    .offset(offset);
+  return { items, total, page, limit, pages, next_cursor: null };
 }
 
 export async function getLead(id: string): Promise<Lead> {
@@ -458,6 +648,24 @@ export async function upsertLead(
   const keys = { cpf: input.cpf ?? null, email: input.email ?? null, document: input.document ?? null };
   const existing = await findDuplicate(company.id, keys);
 
+  // Metadata de entrada: tags normalizadas + validacao/coercao pelos campos dinamicos.
+  const incomingMeta: Record<string, unknown> = { ...(input.metadata ?? {}) };
+  if ("tags" in incomingMeta) incomingMeta.tags = normalizeTags(incomingMeta.tags);
+  const mergeMetadata = async (
+    base: Record<string, unknown> | null | undefined,
+    mode: "create" | "update",
+    excludeLeadId?: string,
+  ): Promise<Record<string, unknown>> => {
+    const coerced = await assertCustomValues({
+      nicheId: niche.id,
+      companyId: company.id,
+      values: incomingMeta,
+      mode,
+      excludeLeadId,
+    });
+    return { ...(base ?? {}), ...incomingMeta, ...coerced };
+  };
+
   const base = {
     companyId: company.id,
     nicheId: niche.id,
@@ -478,7 +686,7 @@ export async function upsertLead(
       .set({
         ...base,
         score: input.score ?? existing.score,
-        metadata: { ...(existing.metadata ?? {}), ...(input.metadata ?? {}) },
+        metadata: await mergeMetadata(existing.metadata, "update", existing.id),
         lastActivityAt: new Date(),
       })
       .where(eq(leads.id, existing.id))
@@ -491,15 +699,18 @@ export async function upsertLead(
       actor,
       { matched_by: keys.cpf ? "cpf" : keys.email ? "email" : "documento" },
     );
+    invalidateLeadCountCache();
     return { lead, action: "updated" };
   }
 
+  const createMetadata = await mergeMetadata({}, "create");
   try {
     const [lead] = await db
       .insert(leads)
-      .values({ ...base, score: input.score ?? autoScore(input), metadata: input.metadata ?? {} })
+      .values({ ...base, score: input.score ?? autoScore(input), metadata: createMetadata })
       .returning();
     await recordActivity(lead.id, "created", "Lead criado", `Etapa inicial: ${lead.status} (origem: ${lead.source}).`, actor, {});
+    invalidateLeadCountCache();
     return { lead, action: "created" };
   } catch (err) {
     // Corrida: outro request criou o mesmo lead primeiro (indice unico parcial).
@@ -511,11 +722,12 @@ export async function upsertLead(
           .set({
             ...base,
             score: input.score ?? raced.score,
-            metadata: { ...(raced.metadata ?? {}), ...(input.metadata ?? {}) },
+            metadata: await mergeMetadata(raced.metadata, "update", raced.id),
             lastActivityAt: new Date(),
           })
           .where(eq(leads.id, raced.id))
           .returning();
+        invalidateLeadCountCache();
         return { lead, action: "updated" };
       }
     }
@@ -556,6 +768,20 @@ export async function updateLead(
     });
   }
 
+  // Campos dinamicos: valida/coerce as chaves enviadas no patch de metadata.
+  let mergedMetadata: Record<string, unknown> | undefined;
+  if (patch.metadata !== undefined) {
+    const coerced = await assertCustomValues({
+      nicheId,
+      companyId,
+      values: patch.metadata,
+      mode: "update",
+      excludeLeadId: current.id,
+    });
+    mergedMetadata = { ...(current.metadata ?? {}), ...patch.metadata, ...coerced };
+    if ("tags" in patch.metadata) mergedMetadata.tags = normalizeTags(patch.metadata.tags);
+  }
+
   const [lead] = await db
     .update(leads)
     .set({
@@ -571,14 +797,13 @@ export async function updateLead(
       ...(patch.score !== undefined ? { score: patch.score } : {}),
       ...(patch.assigned_to !== undefined ? { assignedTo: patch.assigned_to } : {}),
       ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
-      ...(patch.metadata !== undefined
-        ? { metadata: { ...(current.metadata ?? {}), ...patch.metadata } }
-        : {}),
+      ...(mergedMetadata !== undefined ? { metadata: mergedMetadata } : {}),
       lastActivityAt: new Date(),
       updatedAt: new Date(),
     })
     .where(eq(leads.id, current.id))
     .returning();
+  invalidateLeadCountCache();
 
   if (patch.status && patch.status !== current.status) {
     await recordActivity(
@@ -598,6 +823,7 @@ export async function updateLead(
 export async function deleteLead(id: string): Promise<void> {
   const current = await getLead(id);
   await db.delete(leads).where(eq(leads.id, current.id));
+  invalidateLeadCountCache();
 }
 
 /** Nota livre na timeline do lead. */

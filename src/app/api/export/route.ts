@@ -1,81 +1,84 @@
 import { NextResponse } from "next/server";
+import { fail, handleApiError } from "@/lib/api-response";
 import { getCurrentUser } from "@/lib/current-user";
 import { getScope } from "@/lib/scope";
-import { listCompanies, listLeads, listNiches } from "@/lib/services";
+import {
+  assertExportDownloadable,
+  createLeadExportJob,
+  normalizeExportFormat,
+} from "@/lib/lead-io-service";
+import type { LeadListParams } from "@/lib/services";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-function csvCell(value: unknown): string {
-  const text = value === null || value === undefined ? "" : String(value);
-  return /[",;\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
-
 /**
- * GET /api/export?company_id=&niche_id=&status=&source=&q=
- * Exporta os leads visíveis (sessão do painel + escopo do usuário) em CSV.
- * Diferente de /api/v1/leads, que é somente por API Key.
+ * GET /api/export?company_id=&niche_id=&status=&source=&q=&tag=&format=
+ *     &delimiter=&columns=&include_inactive=1&cf_<campo>=
+ * Exporta os leads visiveis (sessao + escopo) — legado direto, agora auditado
+ * (lead_exports) e com rate limit. Volumes pequenos baixam na hora; grandes
+ * retornam 202 JSON {data:{id,download_url:null}} — conclua com
+ * POST /api/export/:id/dispatch e baixe em GET /api/export/:id.
+ * Formatos: csv (padrao, BOM+;), xlsx, json, txt, tsv.
  */
 export async function GET(request: Request) {
-  const user = await getCurrentUser().catch(() => null);
-  if (!user) {
-    return NextResponse.json(
-      { success: false, error: { code: "unauthorized", message: "Sessão inválida." } },
-      { status: 401 },
-    );
+  try {
+    const user = await getCurrentUser();
+    if (!user) return fail(401, "unauthorized", "Sessão inválida.");
+
+    const url = new URL(request.url);
+    const scope = await getScope();
+    const custom_filters: Record<string, string> = {};
+    for (const [k, v] of url.searchParams.entries()) {
+      if (k.startsWith("cf_") && v) custom_filters[k.slice(3)] = v;
+    }
+    const filters: LeadListParams = {
+      company_id: url.searchParams.get("company_id") || scope.companyId || undefined,
+      niche_id: url.searchParams.get("niche_id") || scope.nicheId || undefined,
+      status: url.searchParams.get("status") || undefined,
+      source: url.searchParams.get("source") || undefined,
+      q: url.searchParams.get("q") || undefined,
+      tag: url.searchParams.get("tag") || undefined,
+      created_from: url.searchParams.get("created_from") || undefined,
+      created_to: url.searchParams.get("created_to") || undefined,
+      custom_filters: Object.keys(custom_filters).length ? custom_filters : undefined,
+    };
+    const columnsParam = url.searchParams.get("columns");
+    const { job, processed } = await createLeadExportJob({
+      actor: user.email,
+      filters,
+      requestedColumns: columnsParam ? columnsParam.split(",").map((s) => s.trim()).filter(Boolean) : undefined,
+      includeInactive: url.searchParams.get("include_inactive") === "1",
+      format: normalizeExportFormat(url.searchParams.get("format")),
+      delimiter: url.searchParams.get("delimiter") || undefined,
+    });
+
+    if (!processed || job.status !== "ready") {
+      return NextResponse.json(
+        {
+          success: true,
+          data: {
+            id: job.id,
+            status: job.status,
+            message: "Exportacao grande enfileirada. Chame POST /api/export/:id/dispatch e baixe em GET /api/export/:id.",
+          },
+        },
+        { status: 202 },
+      );
+    }
+
+    assertExportDownloadable(job);
+    const isBinary = normalizeExportFormat(job.format) === "xlsx";
+    const bytes = isBinary ? Buffer.from(job.content ?? "", "base64") : Buffer.from(job.content ?? "", "utf8");
+    const filename = (job.filename ?? "leads.csv").replace(/["\r\n]/g, "");
+    return new NextResponse(bytes, {
+      headers: {
+        "Content-Type": job.contentType ?? "application/octet-stream",
+        "Content-Disposition": `attachment; filename="${filename}"`,
+        "Content-Length": String(bytes.length),
+      },
+    });
+  } catch (err) {
+    return handleApiError(err);
   }
-
-  const url = new URL(request.url);
-  const scope = await getScope();
-  const companyId = url.searchParams.get("company_id") || scope.companyId || undefined;
-  const nicheId = url.searchParams.get("niche_id") || scope.nicheId || undefined;
-  const status = url.searchParams.get("status") || undefined;
-  const source = url.searchParams.get("source") || undefined;
-  const q = url.searchParams.get("q") || undefined;
-
-  const [{ items }, companyRows, nicheRows] = await Promise.all([
-    listLeads({ company_id: companyId, niche_id: nicheId, status, source, q, page: 1, limit: 100000 }),
-    listCompanies(),
-    listNiches(),
-  ]);
-  const companyName = new Map(companyRows.map(({ company }) => [company.id, company.name]));
-  const nicheName = new Map(nicheRows.map((n) => [n.id, n.name]));
-
-  const header = [
-    "nome", "email", "telefone", "cpf", "documento", "empresa", "nicho",
-    "etapa", "origem", "score", "responsavel", "tags", "follow_up_at", "criado_em", "metadata",
-  ];
-  const lines = [header.join(";")];
-  for (const lead of items) {
-    const meta = lead.metadata ?? {};
-    const tags = Array.isArray(meta.tags) ? (meta.tags as unknown[]).join(",") : "";
-    lines.push(
-      [
-        lead.name,
-        lead.email ?? "",
-        lead.phone ?? "",
-        lead.cpf ?? "",
-        lead.document ?? "",
-        companyName.get(lead.companyId) ?? "",
-        nicheName.get(lead.nicheId) ?? "",
-        lead.status,
-        lead.source,
-        lead.score,
-        lead.assignedTo ?? "",
-        tags,
-        typeof meta.follow_up_at === "string" ? meta.follow_up_at : "",
-        lead.createdAt.toISOString(),
-        JSON.stringify(meta),
-      ]
-        .map(csvCell)
-        .join(";"),
-    );
-  }
-
-  return new NextResponse(`﻿${lines.join("\r\n")}`, {
-    headers: {
-      "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": 'attachment; filename="leads.csv"',
-    },
-  });
 }

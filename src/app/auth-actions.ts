@@ -16,7 +16,7 @@ import {
   loginSchema,
   updateProfileSchema,
 } from "@/lib/validators";
-import type { FormState } from "./actions";
+import type { FormState } from "@/lib/form-state";
 
 function rethrowRedirect(err: unknown): never {
   if (
@@ -255,6 +255,19 @@ export async function updateUserAction(fd: FormData): Promise<void> {
   revalidatePath("/settings/users");
   revalidatePath("/", "layout");
   redirect("/settings/users?updated=1");
+}
+
+/** Verifica (admin) se um e-mail de login ja esta em uso — validacao assincrona do wizard. */
+export async function checkUserEmailAction(emailRaw: string): Promise<{ available: boolean }> {
+  await requireRole(["admin"]);
+  const email = (emailRaw ?? "").trim().toLowerCase();
+  if (!email) return { available: false };
+  const rows = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(sql`lower(${users.email}) = ${email}`)
+    .limit(1);
+  return { available: rows.length === 0 };
 }
 
 /** Redefine a senha de um usuario (admin). */

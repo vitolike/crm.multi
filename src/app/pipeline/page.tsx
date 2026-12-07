@@ -67,16 +67,16 @@ export default async function PipelinePage() {
   }));
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="flex items-center gap-3 text-xl font-bold tracking-tight">
+          <h1 className="flex items-center gap-3 text-[22px] font-bold tracking-tight">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-blue-500/30 bg-blue-500/10 text-blue-300">
               <SquareKanban className="h-4 w-4" aria-hidden />
             </span>
             Pipeline
           </h1>
-          <p className="mt-1 text-sm text-zinc-400">
+          <p className="mt-1 text-[13px] text-zinc-400">
             Arraste os cards para mudar a etapa. Use o seletor do topo para focar em uma empresa/nicho.
           </p>
         </div>

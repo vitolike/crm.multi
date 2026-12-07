@@ -4,7 +4,7 @@ import { useActionState } from "react";
 import { Alert, AlertContent, AlertDescription, AlertIndicator, AlertTitle, Button, Input, Label, TextField } from "@heroui/react";
 import { KeyRound, Save, UserRound } from "lucide-react";
 import { changePasswordAction, updateProfileAction } from "@/app/auth-actions";
-import type { FormState } from "@/app/actions";
+import type { FormState } from "@/lib/form-state";
 
 const initialState: FormState = {};
 

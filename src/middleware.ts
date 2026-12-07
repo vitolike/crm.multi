@@ -28,7 +28,10 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(new URL("/dashboard", request.url));
   }
 
-  if (pathname.startsWith("/settings/users") && payload.role !== "admin") {
+  if (
+    (pathname.startsWith("/settings/users") || pathname.startsWith("/admin/apps")) &&
+    payload.role !== "admin"
+  ) {
     return NextResponse.redirect(new URL("/dashboard", request.url));
   }
 
@@ -36,5 +39,7 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!api/v1|api/auth|_next/static|_next/image|favicon.ico).*)"],
+  // /api/admin e /api/wizard-events ficam fora do matcher: suas rotas respondem
+  // 401 em JSON (auth própria), em vez de redirect para /login.
+  matcher: ["/((?!api/v1|api/admin|api/wizard-events|api/auth|_next/static|_next/image|favicon.ico).*)"],
 };

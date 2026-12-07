@@ -2,13 +2,19 @@ import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { AppError } from "./errors";
 
-/** Sucesso padrao: { success: true, data } */
-export function ok<T>(data: T, status = 200) {
-  return NextResponse.json({ success: true, data }, { status });
+/** Sucesso padrao: { success: true, data, message? } */
+export function ok<T>(data: T, status = 200, message?: string) {
+  return NextResponse.json(
+    { success: true, data, ...(message ? { message } : {}) },
+    { status },
+  );
 }
 
 /** Lista paginada padrao: { success, data, pagination } */
-export function okList<T>(items: T[], pagination: { page: number; limit: number; total: number; pages: number }) {
+export function okList<T>(
+  items: T[],
+  pagination: { page: number; limit: number; total: number; pages: number; next_cursor?: string | null },
+) {
   return NextResponse.json({ success: true, data: items, pagination });
 }
 
