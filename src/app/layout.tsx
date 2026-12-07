@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { cookies, headers } from "next/headers";
-import { Chakra_Petch } from "next/font/google";
 import "./globals.css";
 import { AutoLogout } from "@/components/auto-logout";
 import { Sidebar } from "@/components/sidebar";
@@ -16,18 +15,11 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-const chakra = Chakra_Petch({
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
-  variable: "--font-chakra",
-  display: "swap",
-});
-
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const pathname = (await headers()).get("x-pathname");
   if (pathname === "/login") {
     return (
-      <html lang="pt-BR" className={`dark ${chakra.variable}`} data-theme="dark">
+      <html lang="pt-BR" className="dark" data-theme="dark">
         <body>{children}</body>
       </html>
     );
@@ -55,7 +47,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     const hadSession = Boolean((await cookies()).get("crm_session")?.value);
     if (hadSession) {
       return (
-        <html lang="pt-BR" className={`dark ${chakra.variable}`} data-theme="dark">
+        <html lang="pt-BR" className="dark" data-theme="dark">
           <body>
             <AutoLogout />
           </body>
@@ -65,7 +57,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   }
 
   return (
-    <html lang="pt-BR" className={`dark ${chakra.variable}`} data-theme="dark">
+    <html lang="pt-BR" className="dark" data-theme="dark">
       <body>
         <div className="flex min-h-screen">
           <Sidebar isAdmin={user?.role === "admin"} />

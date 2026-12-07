@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useEffect, useRef } from "react";
 import {
   Building2,
   ChevronDown,
@@ -56,29 +57,41 @@ function setCookie(name: string, value: string) {
 export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarProps) {
   const router = useRouter();
   const canCreateLead = user?.role === "admin" || user?.role === "operator";
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   return (
-    <header className="sticky top-0 z-30 border-b border-[#16233c] bg-[#05080f]/85 backdrop-blur">
-      <div className="flex flex-wrap items-center gap-3 px-4 py-3 sm:px-6">
+    <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-[#05070d]/70 backdrop-blur-xl">
+      <div className="flex flex-wrap items-center gap-2.5 px-4 py-2 sm:px-5">
         {/* Mobile logo */}
         <div className="flex items-center gap-2 lg:hidden">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white">
+          <div className="flex h-8 w-8 items-center justify-center rounded-[9px] bg-[#0a84ff] text-white">
             <Spade className="h-4 w-4 fill-white" aria-hidden />
           </div>
-          <span className="font-display text-sm font-bold tracking-wide">CRM Multi</span>
+          <span className="text-[13px] font-semibold tracking-tight">CRM Multi</span>
         </div>
 
         {user?.companyId ? (
-          <span className="flex min-h-11 items-center gap-2 rounded-xl border border-zinc-700 bg-[#070d18] px-3 text-xs font-semibold text-zinc-200">
-            <Building2 className="h-3.5 w-3.5 text-blue-400" aria-hidden />
+          <span className="flex min-h-9 items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.06] px-3 text-xs font-medium text-zinc-200">
+            <Building2 className="h-3.5 w-3.5 text-[#64b5ff]" aria-hidden />
             {user.companyName ?? "Minha empresa"}
           </span>
         ) : (
-        <label className="flex items-center gap-2 text-xs font-semibold text-zinc-400">
-          <Building2 className="h-3.5 w-3.5 text-blue-400" aria-hidden />
-          Empresa
+        <label className="flex items-center gap-1.5 text-zinc-400">
+          <Building2 className="h-4 w-4 text-[#64b5ff]" aria-hidden />
           <select
-            className="field-input !w-auto !py-1.5"
+            className="field-input w-auto !py-1.5 rounded-full"
             value={companyId ?? ""}
             onChange={(e) => {
               setCookie(COMPANY_COOKIE, e.target.value);
@@ -96,11 +109,10 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
         </label>
         )}
 
-        <label className="flex items-center gap-2 text-xs font-semibold text-zinc-400">
-          <Layers className="h-3.5 w-3.5 text-blue-400" aria-hidden />
-          Nicho
+        <label className="flex items-center gap-1.5 text-zinc-400">
+          <Layers className="h-4 w-4 text-[#64b5ff]" aria-hidden />
           <select
-            className="field-input !w-auto !py-1.5"
+            className="field-input w-auto !py-1.5 rounded-full"
             value={nicheId ?? ""}
             onChange={(e) => {
               setCookie(NICHE_COOKIE, e.target.value);
@@ -118,14 +130,18 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
         </label>
 
         <form action="/leads" method="get" className="relative min-w-44 flex-1 sm:max-w-sm">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+          <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-zinc-500" />
           <input
+            ref={searchRef}
             name="q"
             type="search"
             placeholder="Buscar lead por nome, e-mail, telefone, CPF…"
-            className="field-input !pl-9"
-            aria-label="Busca global de leads"
+            className="field-input rounded-full !pr-12 !pl-9"
+            aria-label="Busca global de leads (Ctrl ou Command K)"
           />
+          <kbd className="pointer-events-none absolute top-1/2 right-3 hidden -translate-y-1/2 items-center rounded-md border border-white/10 bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-zinc-400 sm:flex">
+            ⌘K
+          </kbd>
         </form>
 
         <nav className="ml-auto flex items-center gap-1 lg:hidden" aria-label="Navegação principal">
@@ -153,7 +169,7 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
         {user && (
           <details className="relative">
             <summary
-              className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl border border-zinc-700 bg-[#111a2e] pr-2.5 pl-1.5 transition hover:bg-[#16233c] [&::-webkit-details-marker]:hidden"
+              className="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.06] pr-2.5 pl-1.5 backdrop-blur transition hover:bg-white/[0.10] [&::-webkit-details-marker]:hidden"
               aria-label={`Conta de ${user.name}`}
             >
               <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white">

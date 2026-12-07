@@ -6,63 +6,55 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: ui-sans-system, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  /* Chakra Petch via next/font (--font-chakra definida no <html>) */
-  --font-display: var(--font-chakra), "Chakra Petch", ui-sans-system, sans-serif;
-
-  --color-night: #05080f;
-  --color-panel: #0b1220;
-  --color-raised: #111a2e;
-  --color-line: #1e2a44;
+  /* Pilha do sistema estilo Apple (SF no macOS/iOS, Segoe no Windows) */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", ui-sans-system, system-ui, "Segoe UI", Roboto, sans-serif;
+  --font-display: var(--font-sans);
 }
 
 /*
- * Tema escuro HeroUI v3 (.dark no <html>) em azul/preto:
- * superficies azul-noite, acento azul unico, bordas visiveis, texto >= 4.5:1.
+ * Dark mode estilo macOS/iOS: fundo preto-azulado com aurora suave,
+ * superficies translucidas (glass), azul do sistema #0A84FF, texto >= 4.5:1.
  */
 .dark {
   color-scheme: dark;
-  --background: #05080f;
-  --foreground: #e6eef9;
-  --surface: #0b1220;
-  --surface-foreground: #e6eef9;
-  --surface-secondary: #111a2e;
-  --surface-secondary-foreground: #e6eef9;
-  --surface-tertiary: #16233c;
-  --surface-tertiary-foreground: #e6eef9;
-  --overlay: #111a2e;
-  --overlay-foreground: #e6eef9;
-  --muted: #9fb2d0;
-  --default: #1b2947;
-  --default-foreground: #e6eef9;
-  --field-background: #070d18;
-  --field-foreground: #e6eef9;
-  --field-placeholder: #7288ab;
-  --accent: #2f7cf6;
+  --background: #05070d;
+  --foreground: #f5f7fa;
+  --surface: rgb(255 255 255 / 0.05);
+  --surface-foreground: #f5f7fa;
+  --surface-secondary: rgb(255 255 255 / 0.08);
+  --surface-secondary-foreground: #f5f7fa;
+  --surface-tertiary: rgb(255 255 255 / 0.12);
+  --surface-tertiary-foreground: #f5f7fa;
+  --overlay: #141824;
+  --overlay-foreground: #f5f7fa;
+  --muted: #a1a1aa;
+  --default: rgb(255 255 255 / 0.1);
+  --default-foreground: #f5f7fa;
+  --field-background: rgb(255 255 255 / 0.06);
+  --field-foreground: #f5f7fa;
+  --field-placeholder: #8e8e96;
+  --accent: #0a84ff;
   --accent-foreground: #ffffff;
-  --success: #38bdf8;
-  --success-foreground: #04121f;
-  --border: #22345a;
-  --separator: #16233c;
-  --focus: #5b9bff;
-  --link: #93c5fd;
-  --scrollbar-thumb: rgb(230 238 249 / 0.18);
+  --success: #64d2ff;
+  --success-foreground: #02101f;
+  --border: rgb(255 255 255 / 0.09);
+  --separator: rgb(255 255 255 / 0.07);
+  --focus: #0a84ff;
+  --link: #409cff;
+  --scrollbar-thumb: rgb(245 247 250 / 0.18);
 }
 
 body {
-  @apply bg-[#05080f] text-zinc-100 antialiased;
-  /* brilho azul discreto sobre o fundo preto-azulado */
-  background-image: radial-gradient(1100px 480px at 82% -12%, rgb(47 124 246 / 0.09), transparent 65%);
+  @apply bg-[#05070d] text-zinc-100 antialiased;
+  /* wallpaper aurora discreto atras dos materiais glass */
+  background-image:
+    radial-gradient(900px 500px at 12% -10%, rgb(10 132 255 / 0.16), transparent 65%),
+    radial-gradient(800px 480px at 88% 0%, rgb(94 92 230 / 0.13), transparent 65%),
+    radial-gradient(700px 500px at 55% 110%, rgb(48 176 199 / 0.08), transparent 65%);
   background-attachment: fixed;
 }
 
-h1,
-h2 {
-  font-family: var(--font-display);
-  letter-spacing: 0.01em;
-}
-
-/* Foco visivel azul em elementos nativos (HeroUI cuida dos proprios) */
+/* Foco visivel azul do sistema em elementos nativos (HeroUI cuida dos proprios) */
 a:focus-visible,
 button:focus-visible,
 select:focus-visible,
@@ -70,51 +62,51 @@ summary:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 [tabindex]:focus-visible {
-  outline: 2px solid #5b9bff;
+  outline: 2px solid #0a84ff;
   outline-offset: 2px;
 }
 
 @layer components {
   .field-label {
-    @apply mb-1.5 block text-xs font-semibold tracking-wide text-zinc-400 uppercase;
+    @apply mb-1.5 block text-xs font-medium text-zinc-400;
   }
   .field-input {
-    @apply min-h-11 w-full rounded-xl border border-zinc-700 bg-[#070d18] px-3 py-2 text-sm text-zinc-100 shadow-none transition outline-none placeholder:text-zinc-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30;
+    @apply min-h-11 w-full rounded-xl border border-white/[0.08] bg-white/[0.06] px-3 py-2 text-sm text-zinc-50 shadow-none transition outline-none placeholder:text-zinc-500 focus:border-[#0a84ff] focus:ring-2 focus:ring-[#0a84ff]/25;
   }
   .field-input:disabled {
-    @apply bg-zinc-800 text-zinc-500;
+    @apply bg-white/[0.03] text-zinc-500;
   }
   .card-panel {
-    @apply rounded-2xl border border-zinc-800 bg-[#0b1220];
+    @apply rounded-[20px] border border-white/[0.07] bg-white/[0.045] shadow-[0_8px_32px_rgb(0_0_0/0.35)] backdrop-blur-xl;
   }
   .btn-primary-native {
-    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white shadow-none transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-[#0a84ff] px-5 py-2 text-sm font-semibold text-white shadow-none transition hover:bg-[#2d95ff] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
   }
   .btn-ghost-native {
-    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-[#111a2e] px-4 py-2 text-sm font-medium text-zinc-100 transition hover:bg-[#16233c] disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-white/[0.09] bg-white/[0.07] px-4 py-2 text-sm font-medium text-zinc-50 backdrop-blur transition hover:bg-white/[0.12] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
   }
   .btn-danger-native {
-    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-red-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-400 disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-red-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-400 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
   }
   .link-nav {
-    @apply flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-zinc-400 transition hover:bg-white/5 hover:text-zinc-50;
+    @apply flex min-h-9 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-zinc-400 transition hover:bg-white/[0.06] hover:text-white;
   }
   .link-nav-active {
-    @apply bg-blue-500/15 font-semibold text-blue-200 shadow-none;
+    @apply bg-white/[0.10] font-semibold text-white shadow-none;
   }
 }
 
 /* Scrollbar discreta nas areas horizontais (pipeline) */
 .scroll-thin {
   scrollbar-width: thin;
-  scrollbar-color: rgb(230 238 249 / 0.22) transparent;
+  scrollbar-color: rgb(245 247 250 / 0.22) transparent;
 }
 .scroll-thin::-webkit-scrollbar {
   height: 8px;
   width: 8px;
 }
 .scroll-thin::-webkit-scrollbar-thumb {
-  background: rgb(230 238 249 / 0.18);
+  background: rgb(245 247 250 / 0.18);
   border-radius: 999px;
 }
 .scroll-thin::-webkit-scrollbar-track {
