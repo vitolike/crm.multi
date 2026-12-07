@@ -73,7 +73,7 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
 
   return (
     <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-[#05070d]/70 backdrop-blur-xl">
-      <div className="flex flex-wrap items-center gap-2.5 px-4 py-2 sm:px-5">
+      <div className="scroll-thin flex h-12 items-center gap-2 overflow-x-auto px-3 sm:px-4">
         {/* Mobile logo */}
         <div className="flex items-center gap-2 lg:hidden">
           <div className="flex h-8 w-8 items-center justify-center rounded-[9px] bg-[#0a84ff] text-white">
@@ -83,7 +83,7 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
         </div>
 
         {user?.companyId ? (
-          <span className="flex min-h-9 items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.06] px-3 text-xs font-medium text-zinc-200">
+          <span className="flex h-8 shrink-0 items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.06] px-3 text-xs font-medium text-zinc-200">
             <Building2 className="h-3.5 w-3.5 text-[#64b5ff]" aria-hidden />
             {user.companyName ?? "Minha empresa"}
           </span>
@@ -91,7 +91,7 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
         <label className="flex items-center gap-1.5 text-zinc-400">
           <Building2 className="h-4 w-4 text-[#64b5ff]" aria-hidden />
           <select
-            className="field-input w-auto !py-1.5 rounded-full"
+            className="field-input min-h-8 w-auto max-w-40 rounded-full !py-1 text-xs"
             value={companyId ?? ""}
             onChange={(e) => {
               setCookie(COMPANY_COOKIE, e.target.value);
@@ -112,7 +112,7 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
         <label className="flex items-center gap-1.5 text-zinc-400">
           <Layers className="h-4 w-4 text-[#64b5ff]" aria-hidden />
           <select
-            className="field-input w-auto !py-1.5 rounded-full"
+            className="field-input min-h-8 w-auto max-w-40 rounded-full !py-1 text-xs"
             value={nicheId ?? ""}
             onChange={(e) => {
               setCookie(NICHE_COOKIE, e.target.value);
@@ -129,14 +129,14 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
           </select>
         </label>
 
-        <form action="/leads" method="get" className="relative min-w-44 flex-1 sm:max-w-sm">
+        <form action="/leads" method="get" className="relative mx-auto min-w-40 flex-1 sm:max-w-md">
           <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-zinc-500" />
           <input
             ref={searchRef}
             name="q"
             type="search"
             placeholder="Buscar lead por nome, e-mail, telefone, CPF…"
-            className="field-input rounded-full !pr-12 !pl-9"
+            className="field-input min-h-9 rounded-full !pr-12 !pl-9 text-[13px]"
             aria-label="Busca global de leads (Ctrl ou Command K)"
           />
           <kbd className="pointer-events-none absolute top-1/2 right-3 hidden -translate-y-1/2 items-center rounded-md border border-white/10 bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-zinc-400 sm:flex">
@@ -145,34 +145,34 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
         </form>
 
         <nav className="ml-auto flex items-center gap-1 lg:hidden" aria-label="Navegação principal">
-          <a href="/dashboard" className="flex min-h-11 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800">
+          <a href="/dashboard" className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800">
             <LayoutDashboard className="h-4 w-4" aria-hidden />Painel
           </a>
-          <a href="/pipeline" className="flex min-h-11 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800">
+          <a href="/pipeline" className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800">
             <SquareKanban className="h-4 w-4" aria-hidden />Pipeline
           </a>
-          <a href="/niches" className="flex min-h-11 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800">
+          <a href="/niches" className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800">
             <Target className="h-4 w-4" aria-hidden />Nichos
           </a>
-          <a href="/companies" className="flex min-h-11 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800">
+          <a href="/companies" className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800">
             <Building2 className="h-4 w-4" aria-hidden />Empresas
           </a>
         </nav>
 
         {canCreateLead && (
-          <Link href="/leads/novo" className="btn-primary-native">
+          <Link href="/leads/novo" className="btn-primary-native min-h-9 shrink-0 px-3.5 text-[13px]" aria-label="Novo lead">
             <Plus className="h-4 w-4" aria-hidden />
-            Novo lead
+            <span className="hidden sm:inline">Novo lead</span>
           </Link>
         )}
 
         {user && (
           <details className="relative">
             <summary
-              className="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.06] pr-2.5 pl-1.5 backdrop-blur transition hover:bg-white/[0.10] [&::-webkit-details-marker]:hidden"
+              className="flex h-9 cursor-pointer list-none items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.06] pr-2.5 pl-1 backdrop-blur transition hover:bg-white/[0.10] [&::-webkit-details-marker]:hidden"
               aria-label={`Conta de ${user.name}`}
             >
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white">
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#0a84ff] text-[11px] font-bold text-white">
                 {initials(user.name)}
               </span>
               <span className="hidden max-w-32 truncate text-sm font-medium md:block">{user.name}</span>
