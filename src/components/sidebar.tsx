@@ -11,6 +11,7 @@ import {
   BrainCircuit,
   Building2,
   Code2,
+  Gamepad2,
   Database,
   Inbox,
   LayoutDashboard,
@@ -79,6 +80,12 @@ const groups: { label: string; items: NavItem[] }[] = [
       { href: "/automation", label: "Automação", icon: Workflow },
       { href: "/insights", label: "Insights CX", icon: TrendingUp },
       { href: "/integrations", label: "Bot & IA (chat)", icon: Bot },
+    ],
+  },
+  {
+    label: "iGaming",
+    items: [
+      { href: "/igaming", label: "Engajamento & Retenção", icon: Gamepad2 },
     ],
   },
   {

@@ -5,6 +5,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgSchema,
   primaryKey,
   text,
@@ -1429,6 +1430,631 @@ export const cxAlertRules = crmSchema.table("cx_alert_rules", {
   channel: text("channel").notNull().default("email"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/* ===================================================================== */
+/* iGaming Engagement (migration 0011) — tenant = companies,             */
+/* jogador = leads + ig_players. Valores monetarios numeric(18,4) sao    */
+/* lidos pelo Drizzle como string; use Number(...) no servico.           */
+/* ===================================================================== */
+
+const money = (name: string) => numeric(name, { precision: 18, scale: 4 });
+type Json = Record<string, unknown>;
+
+export const IG_CHANNELS = ["email", "sms", "whatsapp", "telegram", "push", "popup", "viber", "ivr"] as const;
+export type IgChannel = (typeof IG_CHANNELS)[number];
+
+export const igPlayers = crmSchema.table(
+  "ig_players",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    leadId: uuid("lead_id").references(() => leads.id, { onDelete: "set null" }),
+    externalPlayerId: text("external_player_id").notNull(),
+    country: text("country").notNull().default(""),
+    currency: text("currency").notNull().default("BRL"),
+    language: text("language").notNull().default("pt-BR"),
+    timezone: text("timezone").notNull().default("America/Sao_Paulo"),
+    kycStatus: text("kyc_status").notNull().default("unknown"),
+    vipTier: text("vip_tier").notNull().default("bronze"),
+    level: integer("level").notNull().default(1),
+    xp: money("xp").notNull().default("0"),
+    points: money("points").notNull().default("0"),
+    tags: jsonb("tags").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    attributes: jsonb("attributes").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    consents: jsonb("consents").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    churnRisk: doublePrecision("churn_risk"),
+    ltvPrediction: money("ltv_prediction"),
+    anomalyScore: doublePrecision("anomaly_score"),
+    nextBestAction: text("next_best_action"),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    firstDepositAt: timestamp("first_deposit_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_ig_players_company_external").on(t.companyId, t.externalPlayerId),
+    uniqueIndex("uq_ig_players_company_lead").on(t.companyId, t.leadId).where(sql`${t.leadId} IS NOT NULL`),
+    index("idx_ig_players_company").on(t.companyId),
+  ],
+);
+
+export const igEvents = crmSchema.table(
+  "ig_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    eventId: text("event_id").notNull(),
+    type: text("type").notNull(),
+    playerId: uuid("player_id").references(() => igPlayers.id, { onDelete: "set null" }),
+    leadId: uuid("lead_id").references(() => leads.id, { onDelete: "set null" }),
+    payload: jsonb("payload").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_ig_events_company_event").on(t.companyId, t.eventId),
+    index("idx_ig_events_company_type_time").on(t.companyId, t.type, desc(t.occurredAt)),
+    index("idx_ig_events_player_time").on(t.playerId, desc(t.occurredAt)),
+  ],
+);
+
+export const igLedgerEntries = crmSchema.table(
+  "ig_ledger_entries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    playerId: uuid("player_id").notNull().references(() => igPlayers.id, { onDelete: "cascade" }),
+    account: text("account").notNull(), // points|bonus|wallet|jackpot
+    amount: money("amount").notNull(),
+    balanceAfter: money("balance_after"),
+    referenceType: text("reference_type").notNull().default(""),
+    referenceId: text("reference_id").notNull().default(""),
+    idempotencyKey: text("idempotency_key").notNull(),
+    meta: jsonb("meta").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_ig_ledger_idem").on(t.companyId, t.idempotencyKey),
+    index("idx_ig_ledger_player_created").on(t.playerId, desc(t.createdAt)),
+  ],
+);
+
+export const igAuditLog = crmSchema.table(
+  "ig_audit_log",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    actor: text("actor").notNull().default("system"),
+    action: text("action").notNull(),
+    entity: text("entity").notNull().default(""),
+    entityId: text("entity_id").notNull().default(""),
+    detail: jsonb("detail").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_ig_audit_company_created").on(t.companyId, desc(t.createdAt))],
+);
+
+export const igJourneys = crmSchema.table(
+  "ig_journeys",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    status: text("status").$type<"draft" | "published" | "archived">().notNull().default("draft"),
+    version: integer("version").notNull().default(1),
+    definition: jsonb("definition").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    schedule: jsonb("schedule").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_ig_journeys_company_status").on(t.companyId, t.status)],
+);
+
+export const igJourneyVersions = crmSchema.table(
+  "ig_journey_versions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    journeyId: uuid("journey_id").notNull().references(() => igJourneys.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    definition: jsonb("definition").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    status: text("status").notNull().default("published"),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("uq_ig_journey_versions").on(t.journeyId, t.version)],
+);
+
+export const igJourneyRuns = crmSchema.table(
+  "ig_journey_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    journeyId: uuid("journey_id").notNull().references(() => igJourneys.id, { onDelete: "cascade" }),
+    playerId: uuid("player_id").notNull().references(() => igPlayers.id, { onDelete: "cascade" }),
+    state: text("state").$type<"active" | "waiting" | "completed" | "failed">().notNull().default("active"),
+    currentNodeId: text("current_node_id"),
+    variant: text("variant"),
+    context: jsonb("context").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    nextRunAt: timestamp("next_run_at", { withTimezone: true }),
+    waitingForEvent: text("waiting_for_event"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_ig_journey_runs_active").on(t.journeyId, t.playerId).where(sql`${t.state} IN ('active', 'waiting')`),
+    index("idx_ig_journey_runs_due").on(t.state, t.nextRunAt),
+    index("idx_ig_journey_runs_company_created").on(t.companyId, desc(t.createdAt)),
+  ],
+);
+
+export const igJourneyEventLog = crmSchema.table(
+  "ig_journey_event_log",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    runId: uuid("run_id").notNull().references(() => igJourneyRuns.id, { onDelete: "cascade" }),
+    nodeId: text("node_id").notNull().default(""),
+    eventType: text("event_type").notNull(),
+    payload: jsonb("payload").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_ig_journey_log_run").on(t.runId, t.createdAt)],
+);
+
+export const igAutomationRules = crmSchema.table(
+  "ig_automation_rules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    eventType: text("event_type").notNull().default("*"),
+    conditions: jsonb("conditions").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    actions: jsonb("actions").$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    elseActions: jsonb("else_actions").$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    accumulator: jsonb("accumulator").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    rateLimit: jsonb("rate_limit").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    priority: integer("priority").notNull().default(100),
+    isActive: boolean("is_active").notNull().default(true),
+    version: integer("version").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_ig_rules_company_active").on(t.companyId, t.isActive, t.priority)],
+);
+
+export const igRuleExecutions = crmSchema.table(
+  "ig_rule_executions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    ruleId: uuid("rule_id").notNull().references(() => igAutomationRules.id, { onDelete: "cascade" }),
+    eventId: text("event_id").notNull(),
+    playerId: uuid("player_id").references(() => igPlayers.id, { onDelete: "set null" }),
+    matched: boolean("matched").notNull().default(false),
+    effects: jsonb("effects").$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("uq_ig_rule_executions").on(t.companyId, t.ruleId, t.eventId)],
+);
+
+export const igAccumulators = crmSchema.table(
+  "ig_accumulators",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    playerId: uuid("player_id").notNull().references(() => igPlayers.id, { onDelete: "cascade" }),
+    ruleId: uuid("rule_id").references(() => igAutomationRules.id, { onDelete: "cascade" }),
+    accKey: text("acc_key").notNull(),
+    windowSec: text("window").notNull().default("lifetime"),
+    periodKey: text("period_key").notNull().default("all"),
+    value: money("value").notNull().default("0"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("uq_ig_accumulators").on(t.companyId, t.playerId, t.accKey, t.periodKey)],
+);
+
+export const igSegments = crmSchema.table(
+  "ig_segments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    definition: jsonb("definition").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    isDynamic: boolean("is_dynamic").notNull().default(true),
+    memberPlayerIds: jsonb("member_player_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    memberCount: integer("member_count").notNull().default(0),
+    evaluatedAt: timestamp("evaluated_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_ig_segments_company").on(t.companyId)],
+);
+
+export const igTemplates = crmSchema.table(
+  "ig_templates",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    channel: text("channel").notNull(),
+    templateKey: text("template_key").notNull(),
+    name: text("name").notNull().default(""),
+    subject: text("subject").notNull().default(""),
+    body: text("body").notNull().default(""),
+    version: integer("version").notNull().default(1),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("uq_ig_templates").on(t.companyId, t.channel, t.templateKey)],
+);
+
+export const igMessages = crmSchema.table(
+  "ig_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    playerId: uuid("player_id").notNull().references(() => igPlayers.id, { onDelete: "cascade" }),
+    leadId: uuid("lead_id").references(() => leads.id, { onDelete: "set null" }),
+    channel: text("channel").notNull(),
+    templateKey: text("template_key").notNull().default(""),
+    subject: text("subject"),
+    body: text("body").notNull().default(""),
+    status: text("status").notNull().default("queued"),
+    provider: text("provider"),
+    providerMessageId: text("provider_message_id"),
+    journeyRunId: uuid("journey_run_id").references(() => igJourneyRuns.id, { onDelete: "set null" }),
+    fallbackFrom: text("fallback_from"),
+    attempts: integer("attempts").notNull().default(0),
+    error: text("error"),
+    meta: jsonb("meta").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_ig_messages_company_created").on(t.companyId, desc(t.createdAt)),
+    index("idx_ig_messages_player_channel").on(t.playerId, t.channel, desc(t.createdAt)),
+    index("idx_ig_messages_provider_mid").on(t.providerMessageId),
+  ],
+);
+
+export const igLevels = crmSchema.table(
+  "ig_levels",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    level: integer("level").notNull(),
+    xpRequired: money("xp_required").notNull().default("0"),
+    rewardPoints: money("reward_points").notNull().default("0"),
+    badge: text("badge").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("uq_ig_levels_company_level").on(t.companyId, t.level)],
+);
+
+export const igBonusTemplates = crmSchema.table(
+  "ig_bonus_templates",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    code: text("code").notNull(),
+    name: text("name").notNull().default(""),
+    bonusType: text("bonus_type").notNull().default("deposit_percent"),
+    config: jsonb("config").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    budgetTotal: money("budget_total"),
+    budgetSpent: money("budget_spent").notNull().default("0"),
+    dailyCap: money("daily_cap"),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("uq_ig_bonus_templates_company_code").on(t.companyId, t.code)],
+);
+
+export const igMissions = crmSchema.table(
+  "ig_missions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    kind: text("kind").notNull().default("daily"),
+    goal: jsonb("goal").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    target: money("target").notNull().default("1"),
+    rewardPoints: money("reward_points").notNull().default("0"),
+    rewardBonusTemplateId: uuid("reward_bonus_template_id"),
+    parentMissionId: uuid("parent_mission_id").references((): AnyPgColumn => igMissions.id, { onDelete: "set null" }),
+    claimMode: text("claim_mode").$type<"auto" | "manual">().notNull().default("auto"),
+    startsAt: timestamp("starts_at", { withTimezone: true }),
+    endsAt: timestamp("ends_at", { withTimezone: true }),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_ig_missions_company_active").on(t.companyId, t.isActive)],
+);
+
+export const igPlayerMissions = crmSchema.table(
+  "ig_player_missions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    missionId: uuid("mission_id").notNull().references(() => igMissions.id, { onDelete: "cascade" }),
+    playerId: uuid("player_id").notNull().references(() => igPlayers.id, { onDelete: "cascade" }),
+    periodKey: text("period_key").notNull().default("all"),
+    progress: money("progress").notNull().default("0"),
+    status: text("status").$type<"in_progress" | "completed" | "claimed" | "expired">().notNull().default("in_progress"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    claimedAt: timestamp("claimed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("uq_ig_player_missions").on(t.missionId, t.playerId, t.periodKey)],
+);
+
+export const igTournaments = crmSchema.table(
+  "ig_tournaments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    metric: text("metric").$type<"max_bet" | "max_multiplier" | "rounds" | "points">().notNull().default("points"),
+    status: text("status").$type<"draft" | "active" | "finished" | "cancelled">().notNull().default("draft"),
+    entryMode: text("entry_mode").$type<"auto" | "optin" | "segment">().notNull().default("auto"),
+    segmentId: uuid("segment_id").references(() => igSegments.id, { onDelete: "set null" }),
+    prizes: jsonb("prizes").$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    startsAt: timestamp("starts_at", { withTimezone: true }),
+    endsAt: timestamp("ends_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_ig_tournaments_company_status").on(t.companyId, t.status)],
+);
+
+export const igTournamentEntries = crmSchema.table(
+  "ig_tournament_entries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    tournamentId: uuid("tournament_id").notNull().references(() => igTournaments.id, { onDelete: "cascade" }),
+    playerId: uuid("player_id").notNull().references(() => igPlayers.id, { onDelete: "cascade" }),
+    score: money("score").notNull().default("0"),
+    entryCount: integer("entry_count").notNull().default(0),
+    lastEventAt: timestamp("last_event_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("uq_ig_tournament_entries").on(t.tournamentId, t.playerId)],
+);
+
+export const igMedals = crmSchema.table(
+  "ig_medals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    medalKey: text("medal_key").notNull(),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    rule: jsonb("rule").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("uq_ig_medals_company_key").on(t.companyId, t.medalKey)],
+);
+
+export const igPlayerMedals = crmSchema.table(
+  "ig_player_medals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    medalId: uuid("medal_id").notNull().references(() => igMedals.id, { onDelete: "cascade" }),
+    playerId: uuid("player_id").notNull().references(() => igPlayers.id, { onDelete: "cascade" }),
+    awardedAt: timestamp("awarded_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("uq_ig_player_medals").on(t.medalId, t.playerId)],
+);
+
+export const igStoreItems = crmSchema.table(
+  "ig_store_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    kind: text("kind").notNull().default("bonus"),
+    pointsCost: money("points_cost").notNull().default("0"),
+    stock: integer("stock"),
+    perPlayerLimit: integer("per_player_limit"),
+    validityDays: integer("validity_days"),
+    bonusTemplateId: uuid("bonus_template_id"),
+    bonusAmount: money("bonus_amount"),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_ig_store_items_company").on(t.companyId, t.isActive)],
+);
+
+export const igRedemptions = crmSchema.table(
+  "ig_redemptions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    playerId: uuid("player_id").notNull().references(() => igPlayers.id, { onDelete: "cascade" }),
+    itemId: uuid("item_id").notNull().references(() => igStoreItems.id, { onDelete: "cascade" }),
+    pointsSpent: money("points_spent").notNull().default("0"),
+    status: text("status").$type<"pending" | "approved" | "shipped" | "fulfilled" | "cancelled">().notNull().default("pending"),
+    bonusId: uuid("bonus_id"),
+    idempotencyKey: text("idempotency_key").notNull(),
+    meta: jsonb("meta").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_ig_redemptions_idem").on(t.companyId, t.idempotencyKey),
+    index("idx_ig_redemptions_player").on(t.playerId, desc(t.createdAt)),
+  ],
+);
+
+export const igMinigames = crmSchema.table(
+  "ig_minigames",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    gameKey: text("game_key").notNull(),
+    name: text("name").notNull(),
+    prizes: jsonb("prizes").$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    dailyLimit: integer("daily_limit").notNull().default(1),
+    cooldownSeconds: integer("cooldown_seconds").notNull().default(0),
+    eligibility: jsonb("eligibility").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("uq_ig_minigames_company_key").on(t.companyId, t.gameKey)],
+);
+
+export const igMinigamePlays = crmSchema.table(
+  "ig_minigame_plays",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    playerId: uuid("player_id").notNull().references(() => igPlayers.id, { onDelete: "cascade" }),
+    minigameId: uuid("minigame_id").notNull().references(() => igMinigames.id, { onDelete: "cascade" }),
+    seed: text("seed").notNull(),
+    prizeKey: text("prize_key").notNull().default(""),
+    result: jsonb("result").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    pointsAwarded: money("points_awarded").notNull().default("0"),
+    bonusId: uuid("bonus_id"),
+    idempotencyKey: text("idempotency_key").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_ig_minigame_plays_idem").on(t.companyId, t.idempotencyKey),
+    index("idx_ig_minigame_plays_player_time").on(t.playerId, desc(t.createdAt)),
+  ],
+);
+
+export const igBonuses = crmSchema.table(
+  "ig_bonuses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    playerId: uuid("player_id").notNull().references(() => igPlayers.id, { onDelete: "cascade" }),
+    templateId: uuid("template_id").references(() => igBonusTemplates.id, { onDelete: "set null" }),
+    grantId: text("grant_id").notNull(),
+    bonusType: text("bonus_type").notNull().default("cashback"),
+    status: text("status").$type<"issued" | "activated" | "wagering" | "completed" | "expired" | "cancelled">().notNull().default("issued"),
+    amount: money("amount").notNull().default("0"),
+    currency: text("currency").notNull().default("BRL"),
+    wageringRequired: money("wagering_required").notNull().default("0"),
+    wageringDone: money("wagering_done").notNull().default("0"),
+    campaignRef: text("campaign_ref").notNull().default(""),
+    meta: jsonb("meta").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_ig_bonuses_company_grant").on(t.companyId, t.grantId),
+    index("idx_ig_bonuses_player_status").on(t.playerId, t.status),
+    index("idx_ig_bonuses_expiry").on(t.status, t.expiresAt),
+  ],
+);
+
+export const igJackpots = crmSchema.table(
+  "ig_jackpots",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    jackpotType: text("jackpot_type").$type<"progressive" | "fixed" | "network" | "local">().notNull().default("progressive"),
+    tier: text("tier").notNull().default("major"),
+    currency: text("currency").notNull().default("BRL"),
+    balance: money("balance").notNull().default("0"),
+    seedAmount: money("seed_amount").notNull().default("0"),
+    fixedAmount: money("fixed_amount"),
+    playerContributionPct: doublePrecision("player_contribution_pct").notNull().default(1),
+    operatorContributionPct: doublePrecision("operator_contribution_pct").notNull().default(0),
+    triggerProbability: doublePrecision("trigger_probability").notNull().default(0),
+    minWinAmount: money("min_win_amount").notNull().default("0"),
+    status: text("status").notNull().default("active"),
+    displayObfuscation: boolean("display_obfuscation").notNull().default(false),
+    jurisdictionLimits: jsonb("jurisdiction_limits").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_ig_jackpots_company_status").on(t.companyId, t.status)],
+);
+
+export const igJackpotContributions = crmSchema.table(
+  "ig_jackpot_contributions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    jackpotId: uuid("jackpot_id").notNull().references(() => igJackpots.id, { onDelete: "cascade" }),
+    playerId: uuid("player_id").references(() => igPlayers.id, { onDelete: "set null" }),
+    betId: text("bet_id").notNull(),
+    amount: money("amount").notNull().default("0"),
+    source: text("source").notNull().default("player"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("uq_ig_jackpot_contrib_bet").on(t.companyId, t.jackpotId, t.betId)],
+);
+
+export const igJackpotWins = crmSchema.table(
+  "ig_jackpot_wins",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    jackpotId: uuid("jackpot_id").notNull().references(() => igJackpots.id, { onDelete: "cascade" }),
+    playerId: uuid("player_id").notNull().references(() => igPlayers.id, { onDelete: "cascade" }),
+    amount: money("amount").notNull().default("0"),
+    betId: text("bet_id").notNull().default(""),
+    tier: text("tier").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("uq_ig_jackpot_wins_bet").on(t.companyId, t.jackpotId, t.betId)],
+);
+
+export const igAiModels = crmSchema.table(
+  "ig_ai_models",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    modelKey: text("model_key").notNull(),
+    version: text("version").notNull().default("1.0.0"),
+    status: text("status").$type<"draft" | "active" | "archived" | "rolled_back">().notNull().default("active"),
+    params: jsonb("params").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    metrics: jsonb("metrics").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("uq_ig_ai_models").on(t.companyId, t.modelKey, t.version)],
+);
+
+export const igPlayerScores = crmSchema.table(
+  "ig_player_scores",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    playerId: uuid("player_id").notNull().references(() => igPlayers.id, { onDelete: "cascade" }),
+    modelKey: text("model_key").notNull(),
+    modelVersion: text("model_version").notNull().default(""),
+    score: doublePrecision("score").notNull().default(0),
+    features: jsonb("features").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    explanations: jsonb("explanations").$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_ig_scores_player_model").on(t.playerId, t.modelKey, desc(t.createdAt))],
+);
+
+export type IgPlayerRow = typeof igPlayers.$inferSelect;
+export type IgEventRow = typeof igEvents.$inferSelect;
+export type IgJourneyRow = typeof igJourneys.$inferSelect;
+export type IgBonusRow = typeof igBonuses.$inferSelect;
+export type IgJackpotRow = typeof igJackpots.$inferSelect;
 
 export type CxTicketRow = typeof cxTickets.$inferSelect;
 export type CxArticleRow = typeof cxArticles.$inferSelect;

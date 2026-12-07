@@ -390,6 +390,34 @@ Rotas principais: `POST/GET /cx/tickets`, `GET/PATCH /cx/tickets/:id`, `POST /cx
 
 **Critérios de aceite — status honesto:** ✅ ingestão deduplicada/threading, sugestão da KB no ticket, feedback ≥3 → revisão, DSL inválida rejeitada, simulate dry-run, workflow retry→DLQ, aprovação 2 níveis com auditoria, bot com citação + PII redigida, handoff→ticket, scoring MQL→`lead.mql`, unsubscribe bloqueando envios, segmento enterprise/engajado/sem-ticket, variante IA sempre draft, A/B detectando vencedor a 10%, ROI por atribuição, export CSV streaming — cobertos por testes de domínio e smoke HTTP (9/9). ⚠️ Limitações/adaptações: sem WebSocket (transcrição por chunks REST), sem pgvector/OpenSearch/Redis/Celery (embedding JSONB + Postgres; fila = padrão de jobs retomáveis já usado nas campanhas), "≤5s/<300ms p95" dependem do ambiente (sem infra de carga dedicada), E2E Playwright não incluído (smoke HTTP + Vitest no lugar), CSAT/merge/split básicos, autoatendimento reutiliza os fluxos do chat.
 
+## iGaming Engagement — CRM, gamificação, bônus, jackpots, IA e analytics
+
+A especificação "Plataforma de Engajamento e Retenção para iGaming" (6 módulos) foi **adaptada à stack deste projeto** (monólito modular Next.js + Postgres; sem Kafka/WebSocket — event store no Postgres + dispatch por cron + SSE de ranking), no mesmo espírito da CX Suite. Arquitetura completa, decisões e limites honestos: **`docs/igaming-architecture.md`**.
+
+**Mapeamento spec → implementação**
+
+| Módulo | Implementação |
+|---|---|
+| Transversal | Tenant=`companies.id`; auth API Key **ou** sessão (`viewer` lê); `Idempotency-Key` aceito; `ig_audit_log` em toda mutação; **ledger imutável** `ig_ledger_entries` (único por `company_id+idempotency_key`) |
+| 1 CRM Automation | **Jornadas DAG** (`ig_journeys`/`versions`/`runs`/`event_log`): gatilhos por evento/agendamento/segmento, condição (DSL AND/OR/NOT com `between`/`contains`/`matches_regex`/agregados), delay (fixo/horário/dia/semana/próxima sessão), A/B determinístico + holdout, versionamento/rollback, `simulate` dry-run, run ativa única por jogador; **Automation Rules** if-then com acumuladores (janela + milestone), prioridade, rate-limit, `else_actions`; **Segmentos** estáticos/dinâmicos com preview e export CSV mascarado; **Canais** email/SMS/WhatsApp/Telegram reais (provedores existentes) + push/popup/viber/IVR simulados, cascata de fallback, opt-in rígido, quiet hours/freq cap por jogador, templates versionados, webhook de status |
+| 2 Gamificação | **Missões** diárias/semanais/sazonais/lifetime com cadeias e claim automático/manual; **níveis/XP** com recompensa por nível; **Torneios** (max bet/multiplier/rounds/points) com leaderboard REST + **SSE** e premiação idempotente; **Medalhas** por regra; **Loja** com resgate transacional (estoque/limite/saldo), fulfillment manual p/ físicos; **Minijogos** (roleta/raspadinha/caixa/giro) com RNG semeado auditável, limites/cooldown no servidor e χ² em `GET /minigames/{key}/stats` |
+| 3 Bonus Engine | Templates (cashback, giros, % depósito com teto, sem depósito, torneio, reembolso, pontos) com **orçamento/cap diário transacionais**; ciclo `issued → activated → wagering → completed/expired/cancelled`; wagering em tempo real com contribuição por jogo; valor dinâmico por LTV/churn |
+| 4 Jackpots | Progressivo/fixo/network/local (mini→grand), contribuição % do jogador+operadora, gatilho por probabilidade determinística por `bet_id` ou flag do jogo, obfuscação de saldo, histórico e reconciliação; pagamento atômico com ledger |
+| 5 IA | Churn (logístico explicável), LTV, next-best-action e anomalia — modelos de referência **determinísticos com features+explicações por predição**, versionamento em `ig_ai_models`, scoring online/batch, **AUC e drift calculados** (`/ai/evaluate`, `/ai/drift`); scores viram atributos de segmento/jornada. Modelo treinado com dados do operador pode plugar nos mesmos endpoints |
+| 6 Reporting | `GET /igaming/analytics/overview` (DAU/MAU, GGR/depósitos 30d, funil de mensagens, bônus, missões, jackpots, churn médio, top jogadores) e `/analytics/campaigns` (funil + runs/variantes por jornada); tela **iGaming** (`/igaming`, grupo "iGaming" na sidebar) |
+
+Event bus: `POST /api/v1/igaming/events` — **idempotente por `event_id`** (replay = `duplicate:true`, zero reprocessamento); o despacho (regras → torneios → missões → wagering → jackpots → XP → medalhas → gatilhos de jornada → IA) é síncrono e cada passo é isolado (falha vira efeito registrado). Assíncronos (delays, expirações, agendados) rodam no cron `POST /api/v1/igaming/dispatch`.
+
+```bash
+npm run db:migrate          # aplica 0011_igaming_engagement.sql (32 tabelas ig_*)
+npm run db:seed-igaming     # demo: jogadores, níveis, bônus, missão, minijogo, jackpot, torneio, segmento, regra, jornada
+IG_SMOKE_BASE=http://localhost:3107 npm run smoke:igaming   # 36 checks HTTP ponta a ponta (requer server no ar)
+```
+
+Rotas principais (65 paths em `GET /api/v1/igaming/openapi`): `players (+ledger/points/optout/scores)`, `events (+batch)`, `journeys (+publish/rollback/simulate/enroll/runs)`, `journey-runs/{id}/process`, `rules`, `segments (+preview/evaluate/members/export.csv)`, `templates (+render-preview)`, `messages (+webhook)`, `missions`, `player-missions/{id}/claim`, `levels`, `tournaments (+join/leaderboard/finish/stream)`, `medals`, `store-items/{id}/redeem`, `redemptions/{id}/status`, `minigames/{key}/play|stats`, `bonus-templates`, `bonuses (+activate/cancel)`, `jackpots (+contribute/win/history)`, `ai/{models,score,score-batch,evaluate,drift}`, `analytics/{overview,campaigns}`, `dispatch`.
+
+**Critérios de aceite — status honesto:** ✅ idempotência de eventos/bônus/jackpot/resgates, run ativa única de jornada, cascata + bloqueio sem opt-in, quiet hours/cap, milestone de acumulador, missão expirada não reivindicável, saldo nunca negativo no resgate, orçamento de bônus nunca excedido, wagering por contribuição, seed auditável + χ², scoring explicável com AUC/drift calculados — cobertos por `src/lib/igaming/__tests__/domain.test.ts` (22 testes) e pelo smoke (36/36 em produção). ⚠️ Sem Kafka/Redis/WebSocket nem garantias de p95/5k ev/s medidas (dependem de infra de carga); segmentos avaliados em memória (push-down SQL p/ 1M fica como evolução); push/Viber/IVR/popup simulados sem provedor; IA é referência explicável (o AUC ≥ 0,75 da spec só se afirma com o dataset rotulado do operador, via `/ai/evaluate`); editor visual de jornada é JSON (canvas de flows do chat pode ser reusado depois).
+
 ## Scripts
 
 | Comando | Ação |
@@ -400,5 +428,7 @@ Rotas principais: `POST/GET /cx/tickets`, `GET/PATCH /cx/tickets/:id`, `POST /cx
 | `npm run db:migrate` | Aplica `db/migrations/*.sql` (idempotente) + registra a 1ª chave de `CRM_API_KEYS` em `api_keys` |
 | `npm run db:studio` | Drizzle Studio (introspecção do schema `crm_multi`) |
 | `npm run auth:seed-admin` | Cria/atualiza o usuário admin (de `ADMIN_*` no `.env.local`) |
+| `npm run db:seed-igaming` | Seed demo do módulo iGaming (jogadores, bônus, missão, jackpot, jornada…) |
+| `npm run smoke:igaming` | Smoke E2E HTTP do iGaming (requer server no ar; `IG_SMOKE_BASE`) |
 | `npm test` | Testes Vitest (domínio/schemas/rotas; integração com banco é opt-in via `ADMIN_APPS_DB_TEST=1`) |
 | `npm run check:inputs` | Garante que inputs novos usam o design system (`src/components/form-fields.tsx`) |

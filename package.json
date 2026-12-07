@@ -14,6 +14,8 @@
     "db:migrate": "node scripts/migrate.mjs",
     "db:seed-cx": "node scripts/seed-cx.mjs",
     "smoke:cx": "node scripts/smoke-cx.mjs",
+    "db:seed-igaming": "node scripts/seed-igaming.mjs",
+    "smoke:igaming": "node scripts/smoke-igaming.mjs",
     "auth:seed-admin": "node scripts/seed-admin.mjs",
     "db:generate": "drizzle-kit generate",
     "db:studio": "drizzle-kit studio",
