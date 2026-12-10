@@ -26,6 +26,10 @@ export interface ChannelSendInput {
   recipient: string;
   subject?: string | null;
   body: string;
+  /** HTML (canal email, do editor visual). Ausente = envia só texto. */
+  html?: string | null;
+  /** Responda-para (canal email); cai no padrão do provedor se ausente. */
+  replyTo?: string | null;
 }
 
 export interface ChannelSendResult {
@@ -70,6 +74,10 @@ export function getChannelConfigStatus(): ChannelConfigStatus[] {
       env("PUSHFY_API_TOKEN") || env("PUSHFY_TOKEN"),
   );
   const telegramReal = Boolean(env("TELEGRAM_BOT_TOKEN"));
+  const voiceReal = Boolean(
+    (env("PUSHFY_API_TOKEN") || env("PUSHFY_TOKEN")) &&
+      (env("PUSHFY_VOICE_AUDIO_NAME") || env("PUSHFY_AUDIO_NAME")),
+  );
 
   return [
     emailReal
@@ -90,6 +98,9 @@ export function getChannelConfigStatus(): ChannelConfigStatus[] {
     telegramReal
       ? { channel: "telegram", configured: true, mode: "real", detail: "Bot API configurada" }
       : { channel: "telegram", configured: false, mode: "simulado", detail: "Sem TELEGRAM_BOT_TOKEN — envios simulados" },
+    voiceReal
+      ? { channel: "voice", configured: true, mode: "real", detail: "Pushfy Voz configurada" }
+      : { channel: "voice", configured: false, mode: "simulado", detail: "Sem token Pushfy + nome do áudio — envios simulados" },
   ];
 }
 
@@ -146,7 +157,14 @@ async function sendResend(cfg: Cfg, input: ChannelSendInput): Promise<ChannelSen
     const from = cfg.fromName ? `${cfg.fromName} <${cfg.fromEmail}>` : cfg.fromEmail;
     const json = await postJson(
       "https://api.resend.com/emails",
-      { from, to: [input.recipient], subject: input.subject?.trim() || "(sem assunto)", text: input.body },
+      {
+        from,
+        to: [input.recipient],
+        subject: input.subject?.trim() || "(sem assunto)",
+        text: input.body,
+        ...(input.html ? { html: input.html } : {}),
+        ...(input.replyTo ? { reply_to: input.replyTo } : {}),
+      },
       { Authorization: `Bearer ${cfg.apiKey}` },
     );
     return { ok: true, provider, providerMessageId: typeof json?.id === "string" ? json.id : null, error: null };
@@ -166,10 +184,14 @@ async function sendSes(cfg: Cfg, input: ChannelSendInput): Promise<ChannelSendRe
       {
         FromEmailAddress: from,
         Destination: { ToAddresses: [input.recipient] },
+        ...(input.replyTo ? { ReplyToAddresses: [input.replyTo] } : {}),
         Content: {
           Simple: {
             Subject: { Data: input.subject?.trim() || "(sem assunto)" },
-            Body: { Text: { Data: input.body } },
+            Body: {
+              Text: { Data: input.body },
+              ...(input.html ? { Html: { Data: input.html } } : {}),
+            },
           },
         },
       },
@@ -199,6 +221,8 @@ async function sendSmtp(cfg: Cfg, input: ChannelSendInput): Promise<ChannelSendR
       to: input.recipient,
       subject: input.subject?.trim() || "(sem assunto)",
       text: input.body,
+      ...(input.html ? { html: input.html } : {}),
+      ...(input.replyTo ? { replyTo: input.replyTo } : {}),
     });
     return { ok: true, provider, providerMessageId: info.messageId ?? null, error: null };
   } catch (err) {
@@ -257,18 +281,34 @@ async function sendTwilio(cfg: Cfg, input: ChannelSendInput): Promise<ChannelSen
   }
 }
 
-async function sendPushfy(cfg: Cfg, input: ChannelSendInput): Promise<ChannelSendResult> {
-  const provider = "pushfy";
+async function sendPushfy(
+  cfg: Cfg,
+  input: ChannelSendInput,
+  voice = false,
+): Promise<ChannelSendResult> {
+  const provider = voice ? "pushfy-voice" : "pushfy";
   try {
     const token = (cfg.apiToken ?? "").trim();
     if (!token) throw new Error("Token Pushfy ausente na conexão.");
+    // Voz: mesmo /webapi, mas `audio` = nome do .mp3 já cadastrado na Pushfy
+    // (POST /audio) no lugar de `text` — a mensagem vira ligação torpedo.
+    const audioName = voice ? (cfg.audioName ?? "").trim() : "";
+    if (voice && !audioName) {
+      throw new Error("Nome do áudio Pushfy (audioName) ausente na conexão — cadastre o .mp3 na Pushfy e informe o nome exato.");
+    }
     const extId = `crm-${crypto.randomUUID()}`;
-    const message: Record<string, unknown> = {
-      destinations: [{ to: whatsappId(input.recipient) }],
-      text: input.body,
-      ext_id: extId,
-    };
-    if (cfg.senderId?.trim()) message.from = cfg.senderId.trim();
+    const message: Record<string, unknown> = voice
+      ? {
+          destinations: [{ to: whatsappId(input.recipient) }],
+          audio: audioName,
+          ext_id: extId,
+        }
+      : {
+          destinations: [{ to: whatsappId(input.recipient) }],
+          text: input.body,
+          ext_id: extId,
+        };
+    if (!voice && cfg.senderId?.trim()) message.from = cfg.senderId.trim();
     // Docs oficiais aceitam o token no header Bearer (recomendado) e também
     // no corpo ({ token, messages }) — enviamos os dois por compatibilidade.
     const json = await postJson(
@@ -353,6 +393,7 @@ async function sendViaSender(sender: ResolvedSender, input: ChannelSendInput): P
     case "brevo": return sendBrevo(sender.config, input);
     case "twilio": return sendTwilio(sender.config, input);
     case "pushfy": return sendPushfy(sender.config, input);
+    case "pushfy-voice": return sendPushfy(sender.config, input, true);
     case "whatsapp-meta": return sendWhatsappMeta(sender.config, input);
     case "telegram-bot": return sendTelegramBot(sender.config, input);
     default: return failure(sender.providerId, new Error("Provedor não suportado para envio"));
@@ -394,6 +435,8 @@ async function sendLegacy(input: ChannelSendInput): Promise<ChannelSendResult> {
           subject: input.subject ?? null,
           body: input.body,
           text: input.body,
+          ...(input.html ? { html: input.html } : {}),
+          ...(input.replyTo ? { reply_to: input.replyTo, replyTo: input.replyTo } : {}),
         });
       }
       return simulated("email");
@@ -432,6 +475,15 @@ async function sendLegacy(input: ChannelSendInput): Promise<ChannelSendResult> {
     case "telegram": {
       if (env("TELEGRAM_BOT_TOKEN")) return sendTelegramBot(envSenderConfig("telegram-bot"), input);
       return simulated("telegram");
+    }
+    case "voice": {
+      if (
+        (env("PUSHFY_API_TOKEN") || env("PUSHFY_TOKEN")) &&
+        (env("PUSHFY_VOICE_AUDIO_NAME") || env("PUSHFY_AUDIO_NAME"))
+      ) {
+        return sendPushfy(envSenderConfig("pushfy-voice"), input, true);
+      }
+      return simulated("voice");
     }
   }
 }

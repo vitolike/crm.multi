@@ -107,9 +107,13 @@ export async function validateProviderCredentials(
           ? { ok: true, message: "Credenciais aceitas pela Twilio." }
           : { ok: false, message: `Twilio rejeitou as credenciais (${providerError(r.json, r.text, r.status)}).` };
       }
-      case "pushfy": {
+      case "pushfy":
+      case "pushfy-voice": {
         if (!config.apiToken?.trim()) {
           return { ok: false, message: "Informe o token de API da Pushfy." };
+        }
+        if (providerId === "pushfy-voice" && !config.audioName?.trim()) {
+          return { ok: false, message: "Informe o nome do áudio (audioName) já cadastrado na Pushfy." };
         }
         // GET /balance prova o token sem enviar mensagem (401 se inválido).
         const r = await http("https://portal.pushfy.com/balance", {
@@ -125,7 +129,14 @@ export async function validateProviderCredentials(
           (typeof r.json?.balance === "number" ? r.json.balance : undefined);
         return {
           ok: true,
-          message: saldo != null ? `Token aceito pela Pushfy — saldo SMS: ${saldo}.` : "Token aceito pela Pushfy.",
+          message:
+            providerId === "pushfy-voice"
+              ? saldo != null
+                ? `Token aceito pela Pushfy (voz) — saldo: ${saldo}.`
+                : "Token aceito pela Pushfy (voz)."
+              : saldo != null
+                ? `Token aceito pela Pushfy — saldo SMS: ${saldo}.`
+                : "Token aceito pela Pushfy.",
         };
       }
       case "whatsapp-meta": {

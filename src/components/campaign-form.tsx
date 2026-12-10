@@ -46,6 +46,7 @@ const emptyTemplates = (): TemplateState => ({
   email: { subject: "", body: "" },
   sms: { subject: "", body: "" },
   telegram: { subject: "", body: "" },
+  voice: { subject: "", body: "" },
 });
 
 function toLocalInputValue(value: Date | string | null | undefined): string {
@@ -388,6 +389,19 @@ export function CampaignForm({
             <span className="ml-auto text-[11px] text-zinc-500 tabular-nums">{templates[ch].body.length}/10000</span>
           </div>
           <FieldError name={`tpl_${ch}_body`} />
+          {ch === "email" && (
+            <p className="mt-1 text-xs text-zinc-500">
+              {isEdit ? (
+                <>
+                  Para layout visual com imagens e botões, use o{" "}
+                  <a className="font-medium text-blue-300 underline" href={`/campaigns/${initial!.id}/editor`}>editor de e-mail</a>{" "}
+                  (arrastar e soltar). O texto acima vira o fallback texto puro.
+                </>
+              ) : (
+                "Para layout visual com imagens e botões, crie a campanha e abra o editor de e-mail nela — o texto acima vira o fallback texto puro."
+              )}
+            </p>
+          )}
           {ch === "sms" && <p className="mt-1 text-xs text-zinc-500">SMS: mensagens longas custam múltiplos créditos no provedor.</p>}
           {ch === "telegram" && (
             <p className="mt-1 text-xs text-zinc-500">

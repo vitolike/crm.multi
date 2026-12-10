@@ -15,7 +15,7 @@
  * Arquivo client-safe (sem imports de servidor) para catalogo/wizard.
  */
 
-export const INTEGRATION_CHANNELS = ["email", "sms", "whatsapp", "telegram", "ai", "social", "automation"] as const;
+export const INTEGRATION_CHANNELS = ["email", "sms", "whatsapp", "telegram", "voice", "ai", "social", "automation"] as const;
 export type IntegrationChannel = (typeof INTEGRATION_CHANNELS)[number];
 
 export const CHANNEL_LABELS: Record<IntegrationChannel, string> = {
@@ -23,6 +23,7 @@ export const CHANNEL_LABELS: Record<IntegrationChannel, string> = {
   sms: "SMS",
   whatsapp: "WhatsApp",
   telegram: "Telegram",
+  voice: "Voz",
   ai: "IA / LLMs",
   social: "Redes sociais",
   automation: "Automação",
@@ -281,6 +282,36 @@ export const PROVIDERS: ProviderDefinition[] = [
       { id: "credentials", title: "Credenciais", description: "Token de API da Pushfy.", fields: ["apiToken"] },
       { id: "sender", title: "Remetente", description: "Identificador (from) que aparece no SMS — opcional.", fields: ["senderId"] },
       { id: "review", title: "Validar e conectar", description: "Consultamos o saldo SMS (GET /balance) para provar o token, sem enviar mensagem.", fields: [] },
+    ],
+  },
+  {
+    id: "pushfy-voice",
+    name: "Pushfy Voz",
+    channel: "voice",
+    initials: "Pv",
+    color: "#6d28d9",
+    logoUrl: null,
+    shortDescription: "Ligações de voz (torpedo) via Pushfy: dispara um áudio pré-gravado com o mesmo token, cobrado só quando atendem.",
+    aliases: ["pushfy voz", "pushfy voice", "torpedo de voz", "ligação", "voz"],
+    docsUrl: "https://portal.pushfy.com/docs/#/pt/voice",
+    consoleUrl: "https://portal.pushfy.com/v2/",
+    envKeys: ["PUSHFY_API_TOKEN"],
+    fields: [
+      {
+        key: "apiToken", label: "Token de API", type: "password", required: true, secret: true,
+        placeholder: "Seu token Pushfy",
+        help: "O mesmo token do SMS Pushfy. Enviamos como Authorization: Bearer. Fica criptografado no banco.",
+      },
+      {
+        key: "audioName", label: "Nome do áudio", type: "text", required: true,
+        placeholder: "Boas-vindas",
+        help: "Nome exato do .mp3 já cadastrado na Pushfy (POST /audio no painel/API). É ele que toca na ligação — precisa casar exatamente, sem acentos trocados.",
+      },
+    ],
+    wizardSteps: [
+      { id: "credentials", title: "Credenciais", description: "Token de API da Pushfy.", fields: ["apiToken"] },
+      { id: "audio", title: "Áudio", description: "Nome do áudio pré-gravado que será tocado.", fields: ["audioName"] },
+      { id: "review", title: "Validar e conectar", description: "Consultamos o saldo (GET /balance) para provar o token, sem ligar para ninguém.", fields: [] },
     ],
   },
   {

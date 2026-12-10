@@ -16,6 +16,7 @@ import {
 } from "@/db/schema";
 import { conflict, notFound, unprocessable } from "./errors";
 import { isTransientError, sendCampaignMessage } from "./campaign-providers";
+import { renderTemplateValues } from "./email/compile";
 import { dispatchCampaignSentEvent } from "./integrations/automation-events";
 import { resolveSenders, type ResolvedSender } from "./integrations/connections";
 import type {
@@ -59,6 +60,7 @@ const CHANNEL_NO_CONTACT: Record<CampaignChannel, string> = {
   whatsapp: "lead sem telefone/WhatsApp",
   sms: "lead sem telefone",
   telegram: "lead sem telegram_chat_id (metadata.telegram_chat_id)",
+  voice: "lead sem telefone",
 };
 
 /* ------------------------------------------------------------------ API out */
@@ -95,15 +97,12 @@ export function campaignToApi(c: Campaign, stats?: CampaignStats) {
  * lead, com ou sem prefixo: {{player_id}} / {{metadata.player_id}}.
  * Desconhecida -> string vazia.
  */
-export function renderTemplate(
-  text: string,
+/** Valores simples substituíveis ({{...}}) de um lead — base do render de texto e de HTML. */
+export function leadTemplateValues(
   lead: Lead,
   ctx: { companyName?: string | null; nicheName?: string | null } = {},
-): string {
-  const meta = (lead.metadata ?? {}) as Record<string, unknown>;
-  const scalar = (v: unknown): string =>
-    v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
-  const simple: Record<string, string> = {
+): Record<string, string> {
+  return {
     nome: lead.name,
     nome_completo: lead.name,
     primeiro_nome: lead.name.trim().split(/\s+/)[0] ?? "",
@@ -117,6 +116,17 @@ export function renderTemplate(
     origem: lead.source,
     source: lead.source,
   };
+}
+
+export function renderTemplate(
+  text: string,
+  lead: Lead,
+  ctx: { companyName?: string | null; nicheName?: string | null } = {},
+): string {
+  const meta = (lead.metadata ?? {}) as Record<string, unknown>;
+  const scalar = (v: unknown): string =>
+    v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
+  const simple = leadTemplateValues(lead, ctx);
   return text.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (_m, rawKey: string) => {
     const key = rawKey.toLowerCase();
     if (key in simple) return simple[key];
@@ -125,9 +135,42 @@ export function renderTemplate(
   });
 }
 
+/**
+ * Render seguro p/ HTML: valores do lead escapados (nunca injetam markup).
+ * O template (HTML compilado do editor) já é seguro por construção.
+ */
+export function renderHtmlTemplate(
+  html: string,
+  lead: Lead,
+  ctx: { companyName?: string | null; nicheName?: string | null } = {},
+): string {
+  const meta = (lead.metadata ?? {}) as Record<string, unknown>;
+  return renderTemplateValues(html, leadTemplateValues(lead, ctx), meta);
+}
+
+/** Config de e-mail por campanha (settings.email): provedor/From/reply-to. */
+export interface CampaignEmailSettings {
+  provider?: string | null;
+  from_email?: string | null;
+  from_name?: string | null;
+  reply_to?: string | null;
+}
+
+export function campaignEmailSettings(campaign: Campaign): CampaignEmailSettings {
+  const raw = (campaign.settings ?? {}) as Record<string, unknown>;
+  const email = (raw.email ?? {}) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  return {
+    provider: str(email.provider),
+    from_email: str(email.from_email),
+    from_name: str(email.from_name),
+    reply_to: str(email.reply_to),
+  };
+}
+
 export function leadRecipient(lead: Lead, channel: CampaignChannel): string | null {
   if (channel === "email") return lead.email?.trim() || null;
-  if (channel === "whatsapp" || channel === "sms") {
+  if (channel === "whatsapp" || channel === "sms" || channel === "voice") {
     const phone = lead.phone?.trim();
     return phone && phone.replace(/\D/g, "").length >= 8 ? phone : null;
   }
@@ -174,6 +217,7 @@ const channelPresenceCondition = (channel: CampaignChannel) => {
       return sql`${leads.email} IS NOT NULL AND ${leads.email} <> ''`;
     case "whatsapp":
     case "sms":
+    case "voice":
       return sql`${leads.phone} IS NOT NULL AND ${leads.phone} <> ''`;
     case "telegram":
       return sql`COALESCE(${leads.metadata}->>'telegram_chat_id', ${leads.metadata}->>'telegram_id', ${leads.metadata}->>'chat_id', '') <> ''`;
@@ -192,7 +236,7 @@ export async function previewAudience(input: {
   audience: CampaignAudience;
 }): Promise<AudiencePreview> {
   const base = audienceConditions(input.company_id, input.niche_id, input.audience);
-  const channels: CampaignChannel[] = ["whatsapp", "email", "sms", "telegram"];
+  const channels: CampaignChannel[] = ["whatsapp", "email", "sms", "telegram", "voice"];
   const [totalRows, sample, ...channelRows] = await Promise.all([
     db.select({ value: count() }).from(leads).where(and(...base)),
     db
@@ -248,7 +292,13 @@ function pruneTemplates(
     if (!tpl?.body?.trim()) {
       throw unprocessable(`Canal "${ch}" selecionado sem mensagem (templates.${ch}.body).`);
     }
-    out[ch] = { subject: tpl.subject ?? null, body: tpl.body };
+    out[ch] = {
+      subject: tpl.subject ?? null,
+      body: tpl.body,
+      ...(tpl.html ? { html: tpl.html } : {}),
+      ...(tpl.blocks ? { blocks: tpl.blocks } : {}),
+      ...(tpl.preheader ? { preheader: tpl.preheader } : {}),
+    };
   }
   return out;
 }
@@ -501,6 +551,10 @@ export async function enqueueCampaign(campaign: Campaign): Promise<{ audience: n
         recipient: recipient ?? "",
         subject: tpl.subject ? renderTemplate(tpl.subject, lead, ctx) : null,
         body: renderTemplate(tpl.body, lead, ctx),
+        html:
+          channel === "email" && tpl.html
+            ? renderHtmlTemplate(tpl.html, lead, ctx)
+            : null,
         status: optedOut ? "skipped" : recipient ? "pending" : "skipped",
         error: optedOut ? `opt-out (${channel})` : recipient ? null : CHANNEL_NO_CONTACT[channel],
       });
@@ -567,12 +621,33 @@ export async function processCampaignBatch(campaignId: string, limit = 200): Pro
   // (status connected) primeiro, depois .env global. Fallback para o
   // próximo provedor só em erro transitório (timeout/429/5xx).
   const senders: ResolvedSender[] = await resolveSenders(campaign.companyId).catch(() => []);
+  const emailSettings = campaignEmailSettings(campaign);
   const sendersByChannel = new Map<CampaignChannel, ResolvedSender[]>();
   for (const s of senders) {
     if (s.channel === "ai" || s.channel === "social" || s.channel === "automation") continue; // IA/social/automação não enviam campanhas
+    // Override de remetente da campanha (settings.email): From da campanha
+    // vence o From padrão da conexão; o provedor escolhido vai p/ frente.
+    let sender = s;
+    if (s.channel === "email" && (emailSettings.from_email || emailSettings.from_name)) {
+      sender = {
+        ...s,
+        config: {
+          ...s.config,
+          ...(emailSettings.from_email ? { fromEmail: emailSettings.from_email } : {}),
+          ...(emailSettings.from_name ? { fromName: emailSettings.from_name } : {}),
+        },
+      };
+    }
     const list = sendersByChannel.get(s.channel) ?? [];
-    list.push(s);
+    list.push(sender);
     sendersByChannel.set(s.channel, list);
+  }
+  if (emailSettings.provider) {
+    const emailList = sendersByChannel.get("email") ?? [];
+    const chosen = emailList.filter((s) => s.providerId === emailSettings.provider);
+    if (chosen.length > 0) {
+      sendersByChannel.set("email", [...chosen, ...emailList.filter((s) => s.providerId !== emailSettings.provider)]);
+    }
   }
 
   let processed = 0;
@@ -596,6 +671,8 @@ export async function processCampaignBatch(campaignId: string, limit = 200): Pro
         recipient: delivery.recipient,
         subject: delivery.subject,
         body: delivery.body,
+        html: delivery.html,
+        replyTo: emailSettings.reply_to,
       },
       channelSenders[0] ?? null,
     );
@@ -610,6 +687,8 @@ export async function processCampaignBatch(campaignId: string, limit = 200): Pro
           recipient: delivery.recipient,
           subject: delivery.subject,
           body: delivery.body,
+          html: delivery.html,
+          replyTo: emailSettings.reply_to,
         },
         channelSenders[i],
       );

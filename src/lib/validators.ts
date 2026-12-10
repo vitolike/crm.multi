@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { emailDocumentSchema } from "./email/validators";
 import { isSemver, validateIconValue } from "./admin-apps-domain";
 import { isValidCpf } from "./format";
 import { normalizePhoneToE164 } from "./leads-io";
@@ -298,11 +299,15 @@ export type CreateUserInput = z.infer<typeof createUserSchema>;
 
 /* --------------------------------------------------------------- campanhas */
 
-export const campaignChannelSchema = z.enum(["whatsapp", "email", "sms", "telegram"]);
+export const campaignChannelSchema = z.enum(["whatsapp", "email", "sms", "telegram", "voice"]);
 
 export const campaignTemplateSchema = z.object({
   subject: z.preprocess(emptyToNull, z.string().trim().max(200).nullable().optional()),
   body: z.string().trim().min(1, "mensagem obrigatoria").max(10000),
+  // Editor visual de e-mail (lib/email): HTML compilado + documento de blocos.
+  html: z.preprocess(emptyToNull, z.string().max(500_000).nullable().optional()),
+  blocks: emailDocumentSchema.nullable().optional(),
+  preheader: z.preprocess(emptyToNull, z.string().trim().max(300).nullable().optional()),
 });
 
 export const campaignAudienceSchema = z.object({

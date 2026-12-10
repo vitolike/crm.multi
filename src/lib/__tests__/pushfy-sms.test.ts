@@ -20,6 +20,8 @@ const SMS_ENV = [
   "PUSHFY_TOKEN",
   "PUSHFY_SENDER",
   "PUSHFY_FROM",
+  "PUSHFY_VOICE_AUDIO_NAME",
+  "PUSHFY_AUDIO_NAME",
 ] as const;
 
 function clearSmsEnv() {
@@ -162,6 +164,101 @@ describe("validação Pushfy (GET /balance)", () => {
     const calls = mockFetch(() => ({ body: {} }));
     const r = await validateProviderCredentials("pushfy", {});
     expect(r.ok).toBe(false);
+    expect(calls).toHaveLength(0);
+  });
+});
+
+const voiceInput: ChannelSendInput = {
+  channel: "voice",
+  recipient: "+55 11 99999-9999",
+  body: "Roteiro (ignorado no disparo — quem toca é o áudio cadastrado).",
+};
+const voiceSender: ResolvedSender = {
+  providerId: "pushfy-voice",
+  channel: "voice",
+  config: { apiToken: "tok_pushfy_123", audioName: "Boas-vindas" },
+};
+
+describe("Pushfy Voz no catálogo", () => {
+  it("registrado como canal voice com audioName obrigatório", () => {
+    const p = getProvider("pushfy-voice");
+    expect(p?.channel).toBe("voice");
+    const audio = p?.fields.find((f) => f.key === "audioName");
+    expect(audio?.required).toBe(true);
+    expect(p?.envKeys).toContain("PUSHFY_API_TOKEN");
+  });
+});
+
+describe("envio Pushfy Voz (POST /webapi com audio)", () => {
+  it("monta messages[{audio}] sem text/from e aceita resposta em array", async () => {
+    const calls = mockFetch(() => ({
+      body: [{ id: "call-1", phone: "5511999999999", date: "2026-07-12 14:33:21", ext_id: "ext" }],
+    }));
+    const out = await sendCampaignMessage(voiceInput, voiceSender);
+    expect(out.ok).toBe(true);
+    expect(out.provider).toBe("pushfy-voice");
+    expect(out.providerMessageId).toBe("call-1");
+
+    expect(calls[0].url).toBe("https://portal.pushfy.com/webapi");
+    const payload = JSON.parse(String(calls[0].init.body));
+    expect(payload.messages).toHaveLength(1);
+    expect(payload.messages[0].audio).toBe("Boas-vindas");
+    expect(payload.messages[0].destinations).toEqual([{ to: "5511999999999" }]);
+    expect("text" in payload.messages[0]).toBe(false);
+    expect("from" in payload.messages[0]).toBe(false);
+  });
+
+  it("sem audioName -> erro local, sem chamar a API", async () => {
+    const calls = mockFetch(() => ({ body: [] }));
+    const out = await sendCampaignMessage(voiceInput, {
+      ...voiceSender,
+      config: { apiToken: "tok" },
+    });
+    expect(out.ok).toBe(false);
+    expect(out.error).toContain("audioName");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("legado via .env: token + PUSHFY_VOICE_AUDIO_NAME dispara sem sender resolvido", async () => {
+    clearSmsEnv();
+    vi.stubEnv("PUSHFY_API_TOKEN", "tok_env");
+    vi.stubEnv("PUSHFY_VOICE_AUDIO_NAME", "Aviso sonoro");
+    const calls = mockFetch(() => ({ body: { accepted: 1, queued: 1 } }));
+    const out = await sendCampaignMessage(voiceInput);
+    expect(out.ok).toBe(true);
+    const payload = JSON.parse(String(calls[0].init.body));
+    expect(payload.messages[0].audio).toBe("Aviso sonoro");
+  });
+
+  it("status de canal: voz só é real com token + nome do áudio", () => {
+    clearSmsEnv();
+    vi.stubEnv("PUSHFY_API_TOKEN", "tok");
+    let voice = getChannelConfigStatus().find((c) => c.channel === "voice");
+    expect(voice?.configured).toBe(false);
+    vi.stubEnv("PUSHFY_VOICE_AUDIO_NAME", "Boas-vindas");
+    voice = getChannelConfigStatus().find((c) => c.channel === "voice");
+    expect(voice?.configured).toBe(true);
+    expect(voice?.mode).toBe("real");
+  });
+});
+
+describe("validação Pushfy Voz (GET /balance)", () => {
+  it("com audioName e saldo -> ok mencionando voz", async () => {
+    const calls = mockFetch(() => ({ body: { canais: {}, channels: { sms: 10 } } }));
+    const r = await validateProviderCredentials("pushfy-voice", {
+      apiToken: "tok_pushfy_123",
+      audioName: "Boas-vindas",
+    });
+    expect(r.ok).toBe(true);
+    expect(r.message).toContain("(voz)");
+    expect(calls).toHaveLength(1);
+  });
+
+  it("sem audioName -> erro local, sem chamar a API", async () => {
+    const calls = mockFetch(() => ({ body: {} }));
+    const r = await validateProviderCredentials("pushfy-voice", { apiToken: "tok" });
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain("audioName");
     expect(calls).toHaveLength(0);
   });
 });

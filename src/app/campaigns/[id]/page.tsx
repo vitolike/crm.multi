@@ -236,6 +236,11 @@ export default async function CampanhaDetailPage({
                 <Pencil className="h-4 w-4" aria-hidden /> Editar
               </Link>
             )}
+            {editable && (
+              <Link href={`/campaigns/${id}/editor`} className="btn-ghost-native">
+                <Pencil className="h-4 w-4" aria-hidden /> Editor de e-mail
+              </Link>
+            )}
             <CampaignActionForm
               action={duplicateCampaignAction}
               campaignId={id}
@@ -321,7 +326,16 @@ export default async function CampanhaDetailPage({
                     <strong>{tpl?.subject || "—"}</strong>
                   </p>
                 )}
-                <pre className="mt-2 text-sm whitespace-pre-wrap text-zinc-200">{tpl?.body ?? "—"}</pre>
+                {ch === "email" && tpl?.html ? (
+                  <div className="mt-3">
+                    <p className="mb-1.5 text-[11px] font-semibold tracking-wide text-zinc-400 uppercase">
+                      Prévia HTML {tpl.blocks ? "(editor visual)" : ""}
+                    </p>
+                    <iframe title={`Prévia do e-mail — ${campaign.name}`} srcDoc={tpl.html} sandbox="" className="h-80 w-full rounded-xl border border-white/10 bg-white" />
+                  </div>
+                ) : (
+                  <pre className="mt-2 text-sm whitespace-pre-wrap text-zinc-200">{tpl?.body ?? "—"}</pre>
+                )}
                 {example?.rendered[ch] && (
                   <div className="mt-3 rounded-xl border border-blue-400/20 bg-blue-400/[0.06] p-3">
                     <p className="text-[11px] font-semibold tracking-wide text-blue-300 uppercase">

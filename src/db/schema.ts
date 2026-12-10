@@ -234,7 +234,7 @@ export const providerConnections = crmSchema.table(
 
 /* ---------------------------------------------------------------- campanhas */
 
-export const CAMPAIGN_CHANNELS = ["whatsapp", "email", "sms", "telegram"] as const;
+export const CAMPAIGN_CHANNELS = ["whatsapp", "email", "sms", "telegram", "voice"] as const;
 export type CampaignChannel = (typeof CAMPAIGN_CHANNELS)[number];
 
 export const CAMPAIGN_STATUSES = [
@@ -253,7 +253,14 @@ export type DeliveryStatus = (typeof DELIVERY_STATUSES)[number];
 
 export interface CampaignTemplate {
   subject?: string | null;
+  /** Texto puro (fallback multipart / canais de texto). */
   body: string;
+  /** HTML compilado do editor visual (canal email; null = só texto). */
+  html?: string | null;
+  /** Documento editável (blocos) do editor visual — tipo em lib/email/blocks. */
+  blocks?: import("../lib/email/blocks").EmailDocument | null;
+  /** Preheader do e-mail (texto de prévia na caixa de entrada). */
+  preheader?: string | null;
 }
 
 export type CampaignTemplates = Partial<Record<CampaignChannel, CampaignTemplate>>;
@@ -313,6 +320,8 @@ export const campaignDeliveries = crmSchema.table(
     recipient: text("recipient").notNull().default(""),
     subject: text("subject"),
     body: text("body").notNull().default(""),
+    // HTML renderizado por lead (canal email, migration 0015); null = só texto.
+    html: text("html"),
     status: text("status").$type<DeliveryStatus>().notNull().default("pending"),
     provider: text("provider"),
     providerMessageId: text("provider_message_id"),

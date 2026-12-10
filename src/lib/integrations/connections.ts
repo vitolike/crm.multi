@@ -58,6 +58,11 @@ export function envConfigured(provider: ProviderDefinition): boolean {
       );
     case "pushfy":
       return Boolean(env("PUSHFY_API_TOKEN") || env("PUSHFY_TOKEN"));
+    case "pushfy-voice":
+      return Boolean(
+        (env("PUSHFY_API_TOKEN") || env("PUSHFY_TOKEN")) &&
+          (env("PUSHFY_VOICE_AUDIO_NAME") || env("PUSHFY_AUDIO_NAME")),
+      );
     case "whatsapp-meta":
       return Boolean(env("WHATSAPP_ACCESS_TOKEN") && env("WHATSAPP_PHONE_NUMBER_ID"));
     case "telegram-bot":
@@ -304,6 +309,11 @@ export function envSenderConfig(providerId: string): Record<string, string> {
         apiToken: env("PUSHFY_API_TOKEN") || env("PUSHFY_TOKEN"),
         senderId: env("PUSHFY_SENDER") || env("PUSHFY_FROM"),
       };
+    case "pushfy-voice":
+      return {
+        apiToken: env("PUSHFY_API_TOKEN") || env("PUSHFY_TOKEN"),
+        audioName: env("PUSHFY_VOICE_AUDIO_NAME") || env("PUSHFY_AUDIO_NAME"),
+      };
     case "whatsapp-meta":
       return {
         accessToken: env("WHATSAPP_ACCESS_TOKEN"),
@@ -370,7 +380,7 @@ export function envSenderConfig(providerId: string): Record<string, string> {
 export async function getChannelStatusesForCompany(companyId: string | null) {
   const senders = await resolveSenders(companyId).catch(() => [] as ResolvedSender[]);
   // Somente os canais de campanha (social/automation/ai não enviam campanha).
-  const channels = ["email", "sms", "whatsapp", "telegram"] as const;
+  const channels = ["email", "sms", "whatsapp", "telegram", "voice"] as const;
   return channels.map((channel) => {
     const sender = senders.find((s) => s.channel === channel);
     return {

@@ -1,4 +1,4 @@
-import { Mail, MessageCircle, Send, Smartphone } from "lucide-react";
+import { Mail, MessageCircle, Phone, Send, Smartphone } from "lucide-react";
 import type { CampaignChannel, CampaignStatus, DeliveryStatus } from "@/db/schema";
 
 export const CHANNEL_META: Record<
@@ -29,9 +29,15 @@ export const CHANNEL_META: Record<
     chipClass: "border-cyan-400/30 bg-cyan-400/10 text-cyan-200",
     example: "Olá {{primeiro_nome}}! 📣 Novidade: sua oferta já está disponível. Toque para conferir.",
   },
+  voice: {
+    label: "Voz",
+    icon: Phone,
+    chipClass: "border-fuchsia-400/30 bg-fuchsia-400/10 text-fuchsia-200",
+    example: "Roteiro do áudio — Olá {{primeiro_nome}}, aqui é da {{empresa}}! Sua oferta já está disponível. (o corpo não é falado: quem toca é o áudio cadastrado na Pushfy)",
+  },
 };
 
-export const CAMPAIGN_CHANNELS_ORDER: CampaignChannel[] = ["whatsapp", "email", "sms", "telegram"];
+export const CAMPAIGN_CHANNELS_ORDER: CampaignChannel[] = ["whatsapp", "email", "sms", "telegram", "voice"];
 
 export function ChannelChip({ channel }: { channel: CampaignChannel }) {
   const meta = CHANNEL_META[channel];

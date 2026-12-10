@@ -50,7 +50,7 @@ function formStateFromError(err: unknown): FormState {
   return { error: errorMessage(err) };
 }
 
-const CHANNELS: CampaignChannel[] = ["whatsapp", "email", "sms", "telegram"];
+const CHANNELS: CampaignChannel[] = ["whatsapp", "email", "sms", "telegram", "voice"];
 const BATCH_LIMIT = 500;
 
 function rethrowRedirect(err: unknown): never {
