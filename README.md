@@ -164,6 +164,18 @@ Tela **Integrações** (`/integrations`): catálogo orientado a dados dos proved
 
 Fluxo: card → wizard (`/integrations/[provider]`) por etapas (credenciais → remetente → revisar), com **Salvar rascunho** (status *Em configuração*) ou **Testar e conectar** (valida ao vivo; sucesso = *Conectada*, falha = *Erro* com a mensagem do provedor). Vários provedores por canal podem coexistir; nas campanhas vale a ordem do registry, com **fallback automático apenas em erro transitório** (timeout/rede, 429, 5xx) — erro de conteúdo falha sem tentar o próximo. Sem provedor conectado (nem no banco, nem via `.env` legado), o canal roda **simulado**. Segredo em branco no wizard = manter o salvo; desconectar apaga a conexão.
 
+## Pool de envio de e-mail (várias contas simultâneas, cota e limite por hora)
+
+No topo da tela **Integrações**, o **Pool de envio de e-mail** permite cadastrar **várias contas do mesmo serviço** (ex.: 5 SMTPs, 2 Resend, 1 SES) por empresa e ativá-las **ao mesmo tempo** nas campanhas. Para cada conta você define:
+
+- **Quantidade que a conta aceita (cota)** — ex.: `3.000`, com período **por dia**, **por mês** ou **no total** da conta; vazio = ilimitado;
+- **Limite de envio por hora** — ex.: `200`; vazio = ilimitado. É uma **janela móvel de 60 minutos**, somando todas as campanhas da empresa (e e-mails de teste);
+- **Ativa/desativada** no pool, sem apagar a credencial.
+
+Como funciona (**migration 0016** — rode `npm run db:migrate`): as contas vivem em `crm_multi.email_sender_accounts` (credenciais criptografadas AES-256-GCM, como no catálogo) e cada envio reserva uma linha em `crm_multi.email_send_events` antes de chamar o provedor (reserva atômica sob advisory lock, para lotes concorrentes não estourarem o teto) e fecha como `sent`/`failed` — **tentativa que falhou não consome cota**. A distribuição é **proporcional à capacidade**: uma conta de 500/hora recebe ~5× os envios de uma de 100/hora, contas iguais alternam, e quem bate a cota ou o limite da hora **sai da rotação** até a janela liberar. Se nenhuma conta tiver folga, as entregas **ficam pendentes** (resumo do lote traz `deferred`) e o `dispatch`/cron retoma depois — nunca viram `failed` nem `simulated` por falta de capacidade. Erro transitório (timeout/429/5xx) tenta outra conta do pool com folga. A entrega registra qual conta enviou (`campaign_deliveries.sender_account_id`/`sender_label`).
+
+Regras de precedência: **com contas no pool, o canal e-mail das campanhas usa só o pool** (se a campanha fixar um provedor no editor, usa as contas daquele serviço). Sem nenhuma conta no pool, vale o comportamento legado (conexão do catálogo > `.env` > simulado). O botão **Importar conexões atuais** copia Resend/SES/SMTP já conectados no catálogo para o pool (sem limites) como ponto de partida. Cota por dia/mês segue o calendário **America/Sao_Paulo**. Domínio puro e testes em `src/lib/email/sender-pool-domain.ts`; serviço em `src/lib/email/sender-pool.ts`.
+
 ## Campanhas (SMS, WhatsApp, e-mail, Telegram)
 
 Tela **Campanhas**: crie configurando empresa/nicho, canais, mensagem de cada canal (com variáveis do lead) e público (etapa/origem/busca/score mínimo, com prévia de quantos leads entram e quantos têm contato por canal). Salve como rascunho, agende ou envie na hora; no detalhe você acompanha as entregas (pendente/enviada/simulada/falhou/ignorada), pausa/retoma, cancela, reenvia falhas e duplica.
@@ -417,6 +429,41 @@ IG_SMOKE_BASE=http://localhost:3107 npm run smoke:igaming   # 36 checks HTTP pon
 Rotas principais (65 paths em `GET /api/v1/igaming/openapi`): `players (+ledger/points/optout/scores)`, `events (+batch)`, `journeys (+publish/rollback/simulate/enroll/runs)`, `journey-runs/{id}/process`, `rules`, `segments (+preview/evaluate/members/export.csv)`, `templates (+render-preview)`, `messages (+webhook)`, `missions`, `player-missions/{id}/claim`, `levels`, `tournaments (+join/leaderboard/finish/stream)`, `medals`, `store-items/{id}/redeem`, `redemptions/{id}/status`, `minigames/{key}/play|stats`, `bonus-templates`, `bonuses (+activate/cancel)`, `jackpots (+contribute/win/history)`, `ai/{models,score,score-batch,evaluate,drift}`, `analytics/{overview,campaigns}`, `dispatch`.
 
 **Critérios de aceite — status honesto:** ✅ idempotência de eventos/bônus/jackpot/resgates, run ativa única de jornada, cascata + bloqueio sem opt-in, quiet hours/cap, milestone de acumulador, missão expirada não reivindicável, saldo nunca negativo no resgate, orçamento de bônus nunca excedido, wagering por contribuição, seed auditável + χ², scoring explicável com AUC/drift calculados — cobertos por `src/lib/igaming/__tests__/domain.test.ts` (22 testes) e pelo smoke (36/36 em produção). ⚠️ Sem Kafka/Redis/WebSocket nem garantias de p95/5k ev/s medidas (dependem de infra de carga); segmentos avaliados em memória (push-down SQL p/ 1M fica como evolução); push/Viber/IVR/popup simulados sem provedor; IA é referência explicável (o AUC ≥ 0,75 da spec só se afirma com o dataset rotulado do operador, via `/ai/evaluate`); editor visual de jornada é JSON (canvas de flows do chat pode ser reusado depois).
+
+## Automação de CRM & Gamificação — spec v2 (iGaming, tempo real)
+
+A especificação **"Plataforma de Automação de CRM & Gamificação (iGaming)"** foi implementada como uma **camada sobre o módulo iGaming existente** (migration **`0017_igaming_crm_automation.sql`**), reusando event bus, jornadas, canais, gamificação e IA já operantes — em vez de criar um sistema paralelo. Arquitetura e decisões honestas: **`docs/igaming-architecture.md`** (seção "spec v2").
+
+**Mapeamento spec → implementação**
+
+| Bloco da spec | Onde está | Status |
+|---|---|---|
+| 1. Event Ingestion (REST idempotente) | `POST /igaming/events` — agora aceita **o contrato da spec** (`event_name`, `player_id` do operador, `timestamp`, `properties`) com normalização de nomes (`deposit_completed`→`deposit.completed`, …); idempotência por `event_id` (event store Postgres, no lugar do Kafka — ver ADRs) | ✅ |
+| 2. Message Broker | Event store `ig_events` (único por empresa+event_id) + `POST /igaming/dispatch` retomável; ordenação por jogador via processo síncrono do ingest | ✅ adaptação (sem Kafka; throughput = Postgres/processo) |
+| 3. Rules & Journey Engine | Já existia (0011) + **novos**: `wait_for_event` com **timeout** (ramo `next_timeout` — ex. "aguarde depósito 24h; se não vier, lembrete por SMS"), **cool-down** de reentrada (`settings.journey_cooldown_hours`), frequency cap **por canal** (`attributes.frequency_caps`) | ✅ |
+| 4. Segmentation Engine | Segmentos dinâmicos/DSL já existiam + **novos**: **RFM** (`POST /rfm/run` — scores 1–5 R/F/M + clusters champions/loyal/potential/at_risk/hibernating/new em `ig_players.rfm_score/rfm_cluster`, visíveis em segmentos/regras), **importação CSV** (job assíncrono `POST /segments/import` → `imports/:id/dispatch`, atributos extras por usuário, expiração opcional) e segmentação comportamental via agregados do contexto (`bets_7d`, `deposit_count_total`… já cobrem "jogou X ≥5× em 30d" com acumuladores) | ✅ |
+| 5. Gamification & Bonus | Já existia (missões, níveis/XP, torneios, loja, minijogos F2P, bonus engine com orçamento) — ações nativas de jornada (`grant_points`, `grant_bonus`) sem integração externa | ✅ (0011) |
+| 6. Multichannel Dispatchers | E-mail com **pixel de abertura + link wrapping** (`GET /track/:id/open|click`, `meta.track_opens=false` desliga); **push real FCM/APNs** (`src/lib/igaming/push.ts`, JWT RS256/ES256 sem SDK — sem credencial = simulado); **pop-up/inbox em tempo real** via **SSE** (`GET /players/:id/stream`); **Caixa de Entrada integrada** (`ig_inbox_messages`: listar/lê/badge/excluir, `GET /players/:id/inbox`) | ✅ (SMS/WhatsApp/Telegram já reais; push depende de credenciais) |
+| 7. Analytics & Attribution | `ig_message_events` (opened/clicked/read/dismissed/**converted**): funil por mensagem, **atribuição de conversão** (depósito em até 24h após envio → `attributed_revenue_30d` em `/analytics/campaigns`), métricas **A/B por variante** (`GET /journeys/:id/ab-results` — open rate/CTR/conversão/uplift vs. holdout com teste z; `POST /journeys/:id/ab-decide` aplica a vencedora automaticamente via split determinístico) | ✅ |
+| 2.1 Perfil Unificado | `ig_players` (+`leads`): estáticos, agregados, tags, consents, **`self_excluded`**, **RFM**, `anonymized_at`; contexto enriquecido (`rfm_score`, `rfm_cluster`, `self_excluded` disponíveis em condições) | ✅ |
+| 2.6 IA / A/B / Agentes | Churn/LTV já existiam (scores viram atributos); **camada de agentes**: `GET /igaming/agent/tools` (manifesto estilo MCP) + `POST /igaming/agent/invoke` (`campaign_metrics`, `player_summary`, `draft_template`, `suggest_segments`) — determinístico; o `mcp-server` do workspace pode expô-las como tools MCP | ✅ |
+| 2.7 Blueprints | `GET /igaming/journey-blueprints` (Onboarding/Engajamento/Retenção/Reativação) + `POST /igaming/journeys/from-blueprint` cria rascunho pronto para ajustar e publicar | ✅ |
+| 4.2/4.3 API inbox/interação | `GET /players/:id/inbox?status=unread`, `GET …/inbox/unread-count`, `POST/DELETE …/inbox/:inboxId(/read)`, `POST /messages/:id/interaction` (`CLICKED` etc., dedup 5min) | ✅ |
+| 5.1 Idempotência | `event_id` único por empresa (replay = `duplicate:true`, zero reprocessamento); ledger imutável; interações deduplicadas | ✅ |
+| 5.3 LGPD/GDPR | **`POST /players/:id/forget`** — right to be forgotten: anonimiza lead+jogador (pseudônimo estável `anon:…`), apaga inbox, autoexclusão permanente; ledger/event store mantidos sem PII de contato (limitação documentada) | ✅ |
+| 5.4 Jogo Responsável | **`POST /players/:id/self-exclude`** — verificação **imediatamente antes de qualquer envio, em qualquer canal** (inclusive transacionais e filas antigas) → `skipped_self_excluded`; revogável via `excluded:false` | ✅ |
+| 5.5 Multi-tenancy | `company_id` em tudo (tenant = `companies.id`) | ✅ (0011) |
+
+**Novas tabelas (0017):** `ig_inbox_messages`, `ig_message_events`, `ig_segment_imports` + colunas `self_excluded/rfm_score/rfm_cluster/anonymized_at` em `ig_players`.
+
+**Latência (spec: <2s p95 ingestão→pop-up):** o despacho síncrono do ingest dispara mensagem popup/inbox no mesmo request (sem fila intermediária) e o SSE entrega em ~1s; o p95 medido depende do ambiente (sem infra de carga dedicada — não alegado).
+
+```bash
+npm run db:migrate                        # aplica 0017
+npm run db:seed-igaming                   # demo (inclui jogadores p/ RFM/inbox)
+IG_SMOKE_BASE=http://localhost:3107 npm run smoke:igaming   # 30 blocos de checks (spec v2 incluídos)
+npm test                                  # + 19 testes de domínio (RFM, timeout, blueprints, A/B, CSV, tracking)
+```
 
 ## Auditoria & logs
 Módulo transversal (`src/lib/audit/`, migration `0012`): trilha de auditoria imutável com hash-chain anti-adulteração (`audit_events`), logs estruturados da aplicação (`app_logs`), detecção de anomalias, exportação CSV/JSON e retenção configurável por empresa (`audit_settings`). Tela em **/admin/audit** (Sistema → Auditoria & logs, somente admin) e API em `/api/admin/audit/*` (eventos, logs, stats, verify, export, settings, purge). Detalhes em [docs/audit-logs.md](docs/audit-logs.md).

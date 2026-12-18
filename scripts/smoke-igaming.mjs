@@ -2,7 +2,10 @@
  * Smoke E2E iGaming (HTTP real): sobe o dev server e rode
  *   IG_SMOKE_BASE=http://localhost:3107 npm run smoke:igaming
  * Cobre ingestão idempotente, regras/acumulador, missões, wagering, opt-in,
- * jornadas, segmentos, torneio+SSE, minijogo, loja, jackpot, IA e analytics.
+ * jornadas, segmentos, torneio+SSE, minijogo, loja, jackpot, IA e analytics
+ * (blocos 1–19) e a camada spec v2 — contrato de eventos da spec, RFM,
+ * blueprints, wait_for_event+timeout/cool-down, inbox, interação/tracking/
+ * atribuição, autoexclusão, import CSV, LGPD, agentes e A/B (blocos 20–30).
  */
 import postgres from "postgres";
 import { readFileSync, existsSync } from "node:fs";
@@ -252,6 +255,168 @@ check("dispatch responde", disp.status === 200 && typeof disp.json.data?.process
 // 19 ledger consultável
 const ledger = await call("GET", ig(`/players/${playerId}/ledger?limit=50`));
 check("ledger imutável consultável", ledger.status === 200 && ledger.json.data?.length >= 3, `entries=${ledger.json.data?.length}`);
+
+/* ==================== spec v2 — Automação de CRM (migration 0017) ========== */
+
+// 20 contrato da spec (§4.1): event_name/player_id externo/timestamp/properties
+const specEv = await call("POST", ig("/events"), {
+  event_id: `smoke-spec-${TS}`, event_name: "deposit_completed",
+  player_id: ext, timestamp: new Date().toISOString(),
+  properties: { amount: 75, currency: "BRL", payment_method: "PIX" },
+});
+check("spec v2: event_name+player externo normalizado",
+  specEv.status === 201 && specEv.json.data?.type === "deposit.completed" && specEv.json.data?.player_id === playerId,
+  `type=${specEv.json.data?.type} player=${specEv.json.data?.player_id === playerId ? "match" : specEv.json.data?.player_id}`);
+
+// 21 RFM: job + score/cluster no jogador
+const rfm = await call("POST", ig("/rfm/run"), {});
+check("RFM batch scoreou jogadores", rfm.status === 200 && rfm.json.data?.scored >= 1 && rfm.json.data?.by_cluster,
+  `scored=${rfm.json.data?.scored} clusters=${JSON.stringify(rfm.json.data?.by_cluster)}`);
+const pRfm = await call("GET", ig(`/players/${playerId}`));
+check("RFM exposto no perfil", Boolean(pRfm.json.data?.rfm_score) && Boolean(pRfm.json.data?.rfm_cluster),
+  `rfm=${pRfm.json.data?.rfm_score}/${pRfm.json.data?.rfm_cluster}`);
+
+// 22 blueprints dos 4 pilares + criação de rascunho
+const bps = await call("GET", ig("/journey-blueprints"));
+check("4 blueprints válidos", bps.status === 200 && (bps.json.data?.blueprints || []).length === 4
+  && bps.json.data.blueprints.every((b) => b.valid), `n=${bps.json.data?.blueprints?.length}`);
+const bpJourney = await call("POST", ig("/journeys/from-blueprint"), { blueprint_key: "onboarding" });
+check("jornada criada de blueprint (rascunho)", bpJourney.status === 201 && bpJourney.json.data?.journey?.status === "draft",
+  `status=${bpJourney.json.data?.journey?.status}`);
+
+// 23 wait_for_event com timeout: evento NÃO chega → dispatch segue next_timeout
+const toJourney = await call("POST", ig("/journeys"), {
+  name: `Smoke timeout ${TS}`,
+  definition: {
+    trigger: { type: "event", event: "deposit.completed" },
+    settings: { journey_cooldown_hours: 24 },
+    nodes: [
+      { id: "t", type: "trigger", config: {} },
+      { id: "w", type: "wait_for_event", config: { event: "deposit.completed", timeout_seconds: 2, next_timeout: "remind" }, next: "thanks" },
+      { id: "thanks", type: "action", config: { actions: [{ type: "grant_points", amount: 1 }] } },
+      { id: "remind", type: "message", config: { channels: ["popup"], subject: "Lembrete de FTD", body: "Deposite já!" } },
+      { id: "e", type: "end", config: {} },
+    ],
+  },
+});
+const toJourneyId = toJourney.json.data?.id;
+await call("POST", ig(`/journeys/${toJourneyId}/publish`));
+const toEnroll = await call("POST", ig(`/journeys/${toJourneyId}/enroll`), { player_id: playerId });
+check("jornada estaciona em wait_for_event", toEnroll.json.data?.state === "waiting", `state=${toEnroll.json.data?.state}`);
+await new Promise((r) => setTimeout(r, 2600));
+await call("POST", ig("/dispatch"), { limit: 10 });
+const toRuns = await call("GET", ig(`/journeys/${toJourneyId}/runs`));
+const toRun = (toRuns.json.data || [])[0];
+check("timeout retomou pelo ramo next_timeout e concluiu", toRun?.state === "completed", `state=${toRun?.state}`);
+const toReenroll = await call("POST", ig(`/journeys/${toJourneyId}/enroll`), { player_id: playerId });
+check("cool-down bloqueia reentrada", toReenroll.json.data?.duplicate === true && toReenroll.json.data?.reason === "cooldown",
+  `reason=${toReenroll.json.data?.reason}`);
+
+// 24 inbox do jogador: entrega, listagem, badge, leitura, exclusão
+const inboxSend = await call("POST", ig("/messages"), {
+  player_id: playerId, channels: ["popup", "inbox"],
+  subject: "Bônus liberado", body: "Olá {{player.first_name}}, seu bônus está disponível!",
+  meta: { cta_url: "/casino", cta_label: "Jogar" },
+});
+const inboxMsgId = inboxSend.json.data?.attempts?.[0]?.message_id;
+check("mensagem popup/inbox entregue", inboxSend.json.data?.delivered === true, `channel=${inboxSend.json.data?.channel}`);
+const inbox = await call("GET", ig(`/players/${playerId}/inbox?status=unread&limit=10`));
+const inboxItem = (inbox.json.data?.data || [])[0];
+check("inbox lista não lidas + badge", inbox.status === 200 && inbox.json.data?.unread_count >= 1 && Boolean(inboxItem),
+  `unread=${inbox.json.data?.unread_count}`);
+if (inboxItem) {
+  const read = await call("POST", ig(`/players/${playerId}/inbox/${inboxItem.id}/read`));
+  check("inbox marca como lida", read.json.data?.is_read === true);
+  const del = await call("DELETE", ig(`/players/${playerId}/inbox/${inboxItem.id}`));
+  check("inbox exclui mensagem", del.json.data?.deleted === true);
+}
+
+// 25 interação + tracking de e-mail (pixel/clique) + atribuição de conversão
+const inter = await call("POST", ig(`/messages/${inboxMsgId}/interaction`), {
+  player_id: playerId, action: "CLICKED", timestamp: new Date().toISOString(),
+});
+check("interação CLICKED registrada", inter.status === 201 && inter.json.data?.message_status === "clicked",
+  `status=${inter.json.data?.message_status}`);
+const interDup = await call("POST", ig(`/messages/${inboxMsgId}/interaction`), {
+  player_id: playerId, action: "CLICKED",
+});
+check("interação dedup 5min", interDup.json.data?.duplicate === true);
+if (inboxMsgId) {
+  const openRes = await fetch(`${BASE}/igaming/track/${inboxMsgId}/open?company_id=${companyId}`);
+  check("pixel de abertura público (image/gif)", openRes.status === 200 && openRes.headers.get("content-type") === "image/gif");
+  const clickRes = await fetch(`${BASE}/igaming/track/${inboxMsgId}/click?to=${encodeURIComponent("https://caso.example.com/claim")}&company_id=${companyId}`, { redirect: "manual" });
+  check("link wrapping redireciona (302)", clickRes.status === 302 || clickRes.status === 0, `status=${clickRes.status}`);
+}
+const depConv = await call("POST", ig("/events"), ev(`smoke-conv-${TS}`, "deposit.completed", { amount: 40 }));
+const attrEffect = (depConv.json.data?.effects || []).find((e) => e.step === "attribution");
+check("depósito atribuído à mensagem (24h)", Boolean(attrEffect?.message_id) && attrEffect?.amount === 40,
+  JSON.stringify(attrEffect));
+const campAn = await call("GET", ig("/analytics/campaigns"));
+check("analytics com receita atribuída", campAn.status === 200 && campAn.json.data?.attributed_revenue_30d > 0,
+  `revenue=${campAn.json.data?.attributed_revenue_30d}`);
+
+// 26 autoexclusão (jogo responsável) bloqueia todos os canais
+const p3 = await call("POST", ig("/players"), { external_player_id: `SMOKE3-${TS}`, country: "BR", consents: { all: true } });
+const p3Id = p3.json.data?.id;
+const se = await call("POST", ig(`/players/${p3Id}/self-exclude`), { excluded: true, reason: "smoke" });
+check("self-exclude aplicado", se.json.data?.self_excluded === true);
+const seSend = await call("POST", ig("/messages"), { player_id: p3Id, channels: ["email", "popup"], body: "olá" });
+check("autoexcluído: envio bloqueado em todos os canais",
+  seSend.json.data?.delivered === false && seSend.json.data?.attempts?.[0]?.status === "skipped_self_excluded",
+  JSON.stringify(seSend.json.data?.attempts?.[0]));
+await call("POST", ig(`/players/${p3Id}/self-exclude`), { excluded: false });
+const seSend2 = await call("POST", ig("/messages"), { player_id: p3Id, channels: ["popup"], body: "olá de volta" });
+check("autoexclusão revogada: envio volta a funcionar", seSend2.json.data?.delivered === true);
+
+// 27 importação CSV de segmento (job assíncrono + dispatch)
+const csv = `user_id,promo_code\n${ext},SMOKEPROMO\nSMOKE-NOVO-${TS},NOVO\n`;
+const fd = new FormData();
+fd.set("name", `Smoke import ${TS}`);
+fd.set("file", new Blob([csv], { type: "text/csv" }), "segment.csv");
+const importRes = await fetch(`${BASE}/igaming/segments/import?company_id=${companyId}`, {
+  method: "POST", headers: key ? { Authorization: `Bearer ${key}` } : {}, body: fd,
+});
+const importJson = await importRes.json().catch(() => ({}));
+const jobId = importJson.data?.job_id;
+check("import CSV aceita (202 + job_id)", importRes.status === 202 && Boolean(jobId), `status=${importRes.status}`);
+let importDone = null;
+for (let i = 0; i < 5 && !importDone?.done; i++) {
+  const disp = await call("POST", ig(`/segments/imports/${jobId}/dispatch`));
+  importDone = disp.json.data;
+}
+check("import processou 2 linhas", importDone?.done === true && importDone?.imported_rows === 2,
+  JSON.stringify(importDone));
+const jobStatus = await call("GET", ig(`/segments/imports/${jobId}`));
+check("job de importação consultável", jobStatus.json.data?.status === "completed" && jobStatus.json.data?.imported_rows === 2,
+  `status=${jobStatus.json.data?.status}`);
+
+// 28 LGPD: right to be forgotten anonimiza e bloqueia envio futuro
+const p4 = await call("POST", ig("/players"), { external_player_id: `SMOKE4-${TS}`, country: "BR", consents: { all: true } });
+const p4Id = p4.json.data?.id;
+const forget = await call("POST", ig(`/players/${p4Id}/forget`));
+check("forget anonimizou (pseudônimo + autoexclusão)",
+  forget.status === 200 && String(forget.json.data?.pseudonym).startsWith("anon:"),
+  JSON.stringify(forget.json.data));
+const p4After = await call("GET", ig(`/players/${p4Id}`));
+check("perfil anonimizado: self_excluded + sem PII",
+  p4After.json.data?.self_excluded === true && String(p4After.json.data?.external_player_id).startsWith("anon:"));
+
+// 29 agente de IA: tools manifest + invoke determinístico
+const tools = await call("GET", ig("/agent/tools"));
+check("agent tools manifest (4 tools)", tools.status === 200 && (tools.json.data?.tools || []).length === 4);
+const sugSeg = await call("POST", ig("/agent/invoke"), { tool: "suggest_segments", args: { goal: "retenção de quem tem risco de churn" } });
+check("agent sugere segmento de retenção", (sugSeg.json.data?.segments || []).length >= 1,
+  JSON.stringify(sugSeg.json.data?.segments?.[0]?.name));
+const draft = await call("POST", ig("/agent/invoke"), { tool: "draft_template", args: { channel: "email", goal: "avisar rodadas grátis", offer: "50 free spins" } });
+check("agent rascunha template", Boolean(draft.json.data?.template?.body) && draft.json.data.template.body.includes("{{player.first_name}}"));
+
+// 30 A/B: métricas por variante + decisão sem amostra não decide
+const ab = await call("GET", ig(`/journeys/${toJourneyId}/ab-results`));
+check("ab-results retorna variantes + decision", ab.status === 200 && Array.isArray(ab.json.data?.variants) && Boolean(ab.json.data?.decision),
+  `variants=${ab.json.data?.variants?.length} winner=${ab.json.data?.decision?.winner}`);
+const abDecide = await call("POST", ig(`/journeys/${toJourneyId}/ab-decide`), { min_sample: 100 });
+check("ab-decide sem amostra → 422 motivado", abDecide.status === 422 && Boolean(abDecide.json.error?.message),
+  abDecide.json.error?.message);
 
 console.log(`\nSMOKE iGaming: ${pass} pass, ${fail} fail`);
 process.exit(fail ? 1 : 0);

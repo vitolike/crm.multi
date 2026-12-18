@@ -159,3 +159,103 @@ Requisito → componente → evidência: ver testes em
 e `scripts/smoke-igaming.mjs` (fluxos completos por módulo, linhas numeradas
 1–19). Schemas de entrada: `src/lib/igaming/validators.ts`. OpenAPI:
 `GET /api/v1/igaming/openapi`.
+
+---
+
+## spec v2 — Automação de CRM & Gamificação (migration 0017)
+
+A segunda especificação ("Plataforma de Automação de CRM & Gamificação
+(iGaming)") foi implementada como **camada sobre o módulo acima**, não como
+sistema paralelo: event bus, jornadas DAG, canais, gamificação, bonus engine
+e IA já existiam (0011); a 0017 acrescenta o que faltava.
+
+### Decisões (ADRs da camada)
+
+1. **Contrato da spec na mesma porta de ingestão.** `POST /igaming/events`
+   passou a aceitar os dois formatos: o interno (`type`, `player_id` uuid,
+   `payload`, `occurred_at`) e o da spec (§4.1: `event_name`, `player_id` do
+   operador, `timestamp`, `properties`). `normalizeEventInput` (validators)
+   classifica `player_id` não-UUID como `external_player_id` (resolve ou cria
+   o jogador) e mapeia nomes snake_case comuns
+   (`user_registered`→`player.registered`, `deposit_completed`→
+   `deposit.completed`, …). Event store Postgres + despacho síncrono seguem
+   no lugar do Kafka (ADR 1 acima) — idempotência por `event_id` cobre replay.
+2. **`wait_for_event` com timeout de verdade.** A run estaciona **no próprio
+   nó de espera** (`currentNodeId` = nó wait); a retomada ocorre por
+   `context.__resume_event` (evento chegou — ramo `next`) ou
+   `context.__timeout` (dispatch viu `nextRunAt` vencer — ramo `next_timeout`,
+   caindo em `next` se ausente). Runs antigas (nó já avançado) continuam
+   funcionando: a marca é ignorada sem efeito colateral.
+3. **Caixa de Entrada é persistente e unifica popup/inbox.** Canais onsite
+   (`popup`, `inbox`) gravam em `ig_inbox_messages` (listar/lê/badge/
+   excluir) e são entregues ao front por **SSE** (`GET /players/:id/stream`,
+   polling 1s — mesma decisão do SSE de torneios; Route Handlers serverless
+   não sustentam WebSocket). Canais onsite não exigem opt-in de marketing
+   (apenas opt-out explícito/supressão/autoexclusão); externos mantêm o
+   opt-in rígido.
+4. **Tracking de e-mail com message_id pré-gerado.** O id da mensagem é
+   gerado antes do envio (insert com id explícito), permitindo
+   `trackEmailBody` (pixel 1×1 + link wrapping `?to=`) sem segunda query.
+   Pixels/cliques batem em rotas **públicas** de `/track/:messageId/*`
+   (clients de e-mail não autenticam; o token é o UUID da mensagem) e
+   gravam em `ig_message_events` com dedup de 5min.
+5. **Conversão atribuída, não estimada.** No ingest de `deposit.completed`,
+   `attributeDepositToMessages` atribui o depósito (janela 24h) à mensagem
+   mais engajada do jogador (clicked > opened > enviada) via evento
+   `converted` — base do `attributed_revenue_30d` e das métricas A/B.
+6. **A/B com decisão automática.** `journeyAbResults` agrega runs/mensagens/
+   conversões por variante; `pickAbWinner` (domínio puro) escolhe a maior
+   métrica com amostra mínima e teste z vs. holdout; `ab-decide` grava
+   `settings.percent_b = 100|0` + `winner_variant` — o split determinístico
+   existente passa a enviar 100% para a vencedora nas próximas entradas
+   (holdout preservado).
+7. **RFM por job, não por query.** `POST /rfm/run` (cron diário) calcula
+   R/F/M 1–5 com limiares fixos documentados (`automation.ts`, testável) e
+   grava `rfm_score`/`rfm_cluster` no jogador; segmentos/regras/jornadas
+   referenciam `rfm_score`/`rfm_cluster` como atributos de contexto.
+8. **Push real sem SDK.** `src/lib/igaming/push.ts` assina JWT com
+   `node:crypto` (RS256 p/ service account FCM, ES256 ieee-p1363 p/ .p8 da
+   APNs) e usa fetch nativo (FCM HTTP v1, APNs HTTP/2). Sem credencial →
+   simulado, como os demais canais. Token: `attributes.push_token` ou
+   `attributes.push_tokens={fcm,apns}`.
+9. **LGPD: anonimização, não deleção.** `POST /players/:id/forget` troca o
+   external id por pseudônimo estável `anon:<hash>`, limpa PII do lead e do
+   jogador, apaga a inbox e ativa autoexclusão permanente. Ledger/event
+   store são preservados (integridade financeira/auditoria) e não contêm
+   PII de contato — **limitação assumida** (apagar agregados financeiros
+   violaria outra obrigação legal).
+10. **Jogo responsável acima de tudo.** `self_excluded` é a **primeira**
+    verificação de `sendPlayerMessage`, em qualquer canal e categoria
+    (inclusive transacionais), imediatamente antes do despacho — filas
+    antigas nunca contornam o bloqueio (`skipped_self_excluded` auditado).
+
+### Novas tabelas (0017)
+
+`ig_inbox_messages` (inbox do jogador: leitura/dispensa/expiração),
+`ig_message_events` (interações + conversões — funil e atribuição),
+`ig_segment_imports` (job CSV com staging em chunks retomáveis) e colunas
+`self_excluded/rfm_score/rfm_cluster/anonymized_at` em `ig_players`.
+
+### Superfície para agentes de IA (spec 2.6)
+
+`GET /igaming/agent/tools` publica o manifesto (estilo MCP) e
+`POST /igaming/agent/invoke` executa: `campaign_metrics`, `player_summary`,
+`draft_template` e `suggest_segments` — todos determinísticos e dentro do
+tenant/auth existentes. Um servidor MCP (o `mcp-server` do workspace) pode
+encapsular essas duas rotas como tools sem lógica própria.
+
+### Critérios de aceite da camada — status honesto
+
+✅ Cobertos por testes de domínio (`src/lib/igaming/__tests__/automation.test.ts`,
+19 testes: RFM/limiares/clusters, timeout/cool-down, blueprints válidos,
+métricas A/B + teste z + decisão, parser CSV, tracking idempotente) e pelo
+smoke (blocos 20–30: contrato spec, RFM, blueprints, timeout+cool-down,
+inbox, interação/tracking/atribuição, autoexclusão, import CSV, LGPD,
+agentes, A/B).
+⚠️ Limitações: sem Kafka/Redis/WebSocket (event store + cron + SSE);
+p95 <2s e milhares de ev/s não medidos (dependem de infra de carga);
+push FCM/APNs só com credencial configurada; RFM com limiares fixos de
+referência (quintis por dados do operador = evolução); import CSV limitada
+a 50k linhas/job; `suggest_segments`/`draft_template` são determinísticos
+(LLM real pode plugar por trás do mesmo contrato); anonimização LGPD não
+apaga ledger/event store (decisão 9).

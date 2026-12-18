@@ -23,7 +23,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     return ok({
       run_id: r.run.id, journey_id: r.run.journeyId, player_id: r.run.playerId,
       state: r.run.state, variant: r.run.variant, duplicate: r.duplicate,
-      current_node_id: r.run.currentNodeId,
+      current_node_id: r.run.currentNodeId, ...(r.reason ? { reason: r.reason } : {}),
     }, r.duplicate ? 200 : 201);
   } catch (err) { return handleApiError(err); }
 }

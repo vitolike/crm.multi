@@ -2,19 +2,20 @@ import { and, desc, eq, gte, lte } from "drizzle-orm";
 import { db } from "@/db/client";
 import {
   igBonuses, igEvents, igJackpots, igJourneys, igJourneyRuns, igLedgerEntries,
-  igMessages, igMissions, igPlayers, igPlayerMissions, igPlayerScores, igSegments, igTournaments,
+  igMessageEvents, igMessages, igMissions, igPlayers, igPlayerMissions, igPlayerScores,
+  igSegments, igTournaments,
   type IgPlayerRow,
 } from "@/db/schema";
 import { notFound } from "@/lib/errors";
 import { defaultXpForEvent, maskEmail, maskPhone, type Ctx } from "./domain";
 import {
-  applyBetToBonuses, audit, buildPlayerContext, expireBonus, findPlayerByExternal,
-  getPlayer, num, processJackpotsForBet, recordEventOnly, upsertPlayer,
+  applyBetToBonuses, attributeDepositToMessages, audit, buildPlayerContext, expireBonus,
+  findPlayerByExternal, getPlayer, num, processJackpotsForBet, recordEventOnly, upsertPlayer,
 } from "./core";
 import {
-  applyXp, awardMedals, enrollScheduledJourneys, evaluateSegmentMembers, handleWaitingResumes,
-  processAutomationRules, processJourneyRun, progressMissions, progressTournaments,
-  triggerJourneysOnEvent,
+  applyXp, awardMedals, enrollScheduledJourneys, evaluateSegmentMembers, expireSegmentImports,
+  handleWaitingResumes, processAutomationRules, processJourneyRun, progressMissions,
+  progressTournaments, triggerJourneysOnEvent,
 } from "./engagement";
 import { scorePlayer } from "./ai";
 
@@ -28,6 +29,9 @@ export function playerToApi(p: IgPlayerRow) {
     tags: p.tags, attributes: p.attributes, consents: p.consents,
     churn_risk: p.churnRisk, ltv_prediction: p.ltvPrediction ? num(p.ltvPrediction) : null,
     anomaly_score: p.anomalyScore, next_best_action: p.nextBestAction,
+    // spec v2
+    self_excluded: p.selfExcluded, rfm_score: p.rfmScore || null, rfm_cluster: p.rfmCluster || null,
+    anonymized_at: p.anonymizedAt,
     last_seen_at: p.lastSeenAt, first_deposit_at: p.firstDepositAt,
     created_at: p.createdAt, updated_at: p.updatedAt,
   };
@@ -119,6 +123,11 @@ export async function ingestEvent(companyId: string, actor: string, input: Inges
     if (input.type === "bet.settled") {
       await step("wagering", () => applyBetToBonuses(companyId, actor, player!.id, payload));
     }
+    if (input.type === "deposit.completed") {
+      // atribuição de conversão (spec 2.6): depósito em até 24h após um
+      // envio atribui a receita à mensagem mais engajada do jogador
+      await step("attribution", () => attributeDepositToMessages(companyId, actor, player!, payload));
+    }
     if (input.type === "bet.placed" || input.type === "bet.settled") {
       await step("jackpots", () => processJackpotsForBet(companyId, actor, player!, payload, input.eventId));
     }
@@ -168,7 +177,17 @@ export async function dispatchDue(companyId: string, actor: string, limit = 100)
   let processedRuns = 0;
   for (const run of dueRuns) {
     if (run.nextRunAt && run.nextRunAt > now) continue;
-    await db.update(igJourneyRuns).set({ state: "active", updatedAt: new Date() }).where(eq(igJourneyRuns.id, run.id));
+    // espera SEM timeout (nextRunAt null): só um evento retoma a run —
+    // o cron não deve tocá-la (evita flicker waiting→active a cada ciclo).
+    if (run.waitingForEvent && !run.nextRunAt) continue;
+    // wait_for_event com timeout vencido (spec 2.3): marca __timeout para o
+    // nó de espera retomar pelo ramo next_timeout; delays seguem direto.
+    const isEventTimeout = Boolean(run.waitingForEvent);
+    await db.update(igJourneyRuns).set({
+      state: "active",
+      ...(isEventTimeout ? { context: { ...(run.context as Ctx), __timeout: true } } : {}),
+      updatedAt: new Date(),
+    }).where(eq(igJourneyRuns.id, run.id));
     await processJourneyRun(companyId, actor, run.id).catch((err) => {
       console.error("[igaming] dispatch journey falhou:", err);
     });
@@ -190,7 +209,12 @@ export async function dispatchDue(companyId: string, actor: string, limit = 100)
     }
   }
   const scheduled = await enrollScheduledJourneys(companyId, actor);
-  return { processed_runs: processedRuns, expired_bonuses: expiredBonuses, expired_missions: expiredMissions, scheduled_enrollments: scheduled };
+  const expiredImports = await expireSegmentImports(companyId, actor);
+  return {
+    processed_runs: processedRuns, expired_bonuses: expiredBonuses,
+    expired_missions: expiredMissions, scheduled_enrollments: scheduled,
+    expired_segment_imports: expiredImports,
+  };
 }
 
 /* ---------------------------------------------------------------- analytics */
@@ -286,6 +310,15 @@ export async function campaignAnalytics(companyId: string) {
     else if (m.status === "failed") funnel.failed++;
     else funnel.skipped++;
   }
+  // receita atribuída (spec 2.6): depósitos em até 24h após envios (30d)
+  const since30 = new Date(Date.now() - 30 * DAY);
+  const conversions = await db.select({ amount: igMessageEvents.amount })
+    .from(igMessageEvents)
+    .where(and(
+      eq(igMessageEvents.companyId, companyId), eq(igMessageEvents.action, "converted"),
+      gte(igMessageEvents.createdAt, since30),
+    ));
+  const attributedRevenue = Math.round(conversions.reduce((a, c) => a + num(c.amount), 0) * 100) / 100;
   const journeys = await db.select().from(igJourneys).where(eq(igJourneys.companyId, companyId));
   const runs = await db.select().from(igJourneyRuns).where(eq(igJourneyRuns.companyId, companyId)).limit(20000);
   const byJourney = journeys.map((j) => {
@@ -301,7 +334,7 @@ export async function campaignAnalytics(companyId: string) {
       }, {}),
     };
   });
-  return { funnel, journeys: byJourney };
+  return { funnel, attributed_revenue_30d: attributedRevenue, conversions_30d: conversions.length, journeys: byJourney };
 }
 
 export async function segmentExportCsv(companyId: string, segmentId: string, maskPii: boolean) {

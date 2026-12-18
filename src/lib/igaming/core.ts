@@ -1,16 +1,19 @@
-import { and, asc, desc, eq, gte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lt } from "drizzle-orm";
 import { db } from "@/db/client";
 import {
-  igAuditLog, igBonusTemplates, igBonuses, igEvents, igJackpotContributions, igJackpots,
-  igJackpotWins, igLedgerEntries, igMessages, igPlayers, igTemplates, leads,
-  type IgBonusRow, type IgPlayerRow,
+  igAuditLog, igBonusTemplates, igBonuses, igEvents, igInboxMessages, igJackpotContributions,
+  igJackpots, igJackpotWins, igLedgerEntries, igMessageEvents, igMessages, igPlayers,
+  igTemplates, leads,
+  type IgBonusRow, type IgMessageEventRow, type IgPlayerRow,
 } from "@/db/schema";
 import { notFound, unprocessable } from "@/lib/errors";
 import { sendCampaignMessage, type ChannelSendResult } from "@/lib/campaign-providers";
 import {
-  bonusAmountForDeposit, deterministicRoll, dynamicBonusAmount, hourInTimezone,
+  bonusAmountForDeposit, deterministicRoll, dynamicBonusAmount, hashString, hourInTimezone,
   inQuietHours, renderTemplate, wageringProgress, type Ctx, type PlayerFeatures,
 } from "./domain";
+import { trackEmailBody } from "./automation";
+import { pushTokenFingerprint, sendPushNotification } from "./push";
 
 /* Executor Drizzle (db ou transação) — permite compor operações atômicas. */
 export type Exec = typeof db;
@@ -160,6 +163,9 @@ export async function buildPlayerContext(
     vip_tier: player.vipTier, level: player.level, xp: num(player.xp), points: num(player.points),
     tags: player.tags, churn_risk: player.churnRisk, ltv: player.ltvPrediction ? num(player.ltvPrediction) : null,
     anomaly_score: player.anomalyScore, next_best_action: player.nextBestAction,
+    // spec v2: RFM e jogo responsável disponíveis para segmentos/regras/jornadas
+    rfm_score: player.rfmScore || null, rfm_cluster: player.rfmCluster || null,
+    self_excluded: player.selfExcluded,
     ...features,
     name: lead?.name ?? player.externalPlayerId, email: lead?.email ?? "", phone: lead?.phone ?? "",
     status: lead?.status ?? "", source: lead?.source ?? "", score: lead?.score ?? 0,
@@ -615,11 +621,35 @@ export interface SendMessageInput {
   bypassQuietHours?: boolean;
 }
 
+/** Canais "onsite" (dentro do app/site): não exigem opt-in de marketing,
+ *  apenas bloqueio por opt-out explícito, supressão ou autoexclusão. */
+export const ONSITE_CHANNELS = new Set(["popup", "inbox"]);
+
+export function baseUrlForTracking(): string {
+  return (process.env.APP_BASE_URL || process.env.APP_URL || process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000").replace(/\/+$/, "");
+}
+
+/** Consentimento para canais onsite: só bloqueia opt-out/Supressão explícitos. */
+export function hasOnsiteConsent(player: IgPlayerRow, leadMeta: Ctx, channel: string): boolean {
+  if (leadMeta.optout === true || leadMeta.suppressed === true || leadMeta[`optout_${channel}`] === true) return false;
+  const consents = (player.consents ?? {}) as Ctx;
+  if (consents[channel] === false || consents.all === false) return false;
+  return true;
+}
+
 /**
- * Envio multicanal com cascata: tenta cada canal na ordem; opt-out/quiet/
- * frequência/sem-recipiente/falha de provedor avançam para o próximo.
- * Canais reais (email/sms/whatsapp/telegram) reusam campaign-providers;
- * push/popup/viber/ivr são registrados como simulados sem provedor.
+ * Envio multicanal com cascata: tenta cada canal na ordem; autoexclusão
+ * (jogo responsável) bloqueia ABSOLUTAMENTE antes de qualquer envio;
+ * opt-out/quiet/frequência/sem-recipiente/falha de provedor avançam para o
+ * próximo canal.
+ *
+ *  - e-mail: tracking opcional (pixel de abertura + link wrapping com
+ *    message_id pré-gerado; desligue com meta.track_opens=false);
+ *  - push: FCM/APNs reais quando configurados (src/lib/igaming/push.ts),
+ *    senão simulado;
+ *  - popup/inbox: persistidos em ig_inbox_messages (Caixa de Entrada do
+ *    jogador + stream SSE);
+ *  - demais canais reais (sms/whatsapp/telegram) reusam campaign-providers.
  */
 export async function sendPlayerMessage(
   companyId: string, actor: string, player: IgPlayerRow, input: SendMessageInput,
@@ -631,82 +661,343 @@ export async function sendPlayerMessage(
   const attrs = (player.attributes ?? {}) as Ctx;
   const category = input.category ?? "marketing";
   const quiet = !input.bypassQuietHours && category === "marketing" && isQuietNow(player);
+  const meta = (input.meta ?? {}) as Ctx;
   const attempts: Array<Record<string, unknown>> = [];
   let fallbackFrom: string | null = null;
-
-  const record = async (
-    channel: string, status: string, provider: string | null,
-    providerMessageId: string | null, error: string | null, body: string, subject: string, templateKey: string,
-  ) => {
-    const [row] = await db.insert(igMessages).values({
-      companyId, playerId: player.id, leadId: player.leadId ?? undefined, channel,
-      templateKey, subject: subject || null, body, status, provider,
-      providerMessageId, journeyRunId: input.journeyRunId ?? undefined,
-      fallbackFrom: fallbackFrom ?? undefined, attempts: 1, error,
-      meta: { ...(input.meta ?? {}), category },
-      sentAt: ["sent", "delivered", "simulated"].includes(status) ? new Date() : undefined,
-    }).returning();
-    return row;
-  };
 
   for (const channel of input.channels) {
     const rendered = await renderForPlayer(companyId, player, lead, {
       channel, templateKey: input.templateKey, subject: input.subject, body: input.body,
     });
-    if (!hasConsent(player, leadMeta, channel, category)) {
-      const row = await record(channel, "skipped_optout", null, null, "sem opt-in registrado para o canal", rendered.body, rendered.subject, rendered.templateKey);
+    // id pré-gerado: permite tracking de e-mail com token antes do envio
+    const messageId = crypto.randomUUID();
+    const record = async (
+      status: string, provider: string | null, providerMessageId: string | null,
+      error: string | null, body: string,
+    ) => {
+      const [row] = await db.insert(igMessages).values({
+        id: messageId,
+        companyId, playerId: player.id, leadId: player.leadId ?? undefined, channel,
+        templateKey: rendered.templateKey, subject: rendered.subject || null, body, status, provider,
+        providerMessageId, journeyRunId: input.journeyRunId ?? undefined,
+        fallbackFrom: fallbackFrom ?? undefined, attempts: 1, error,
+        meta: { ...(input.meta ?? {}), category },
+        sentAt: ["sent", "delivered", "simulated"].includes(status) ? new Date() : undefined,
+      }).returning();
+      return row;
+    };
+    const skip = async (status: string, error: string, auditAction: string) => {
+      const row = await record(status, null, null, error, rendered.body);
       attempts.push({ message_id: row.id, channel, status: row.status });
-      await audit(companyId, actor, "message.blocked_optout", "ig_message", row.id, { player_id: player.id, channel });
+      await audit(companyId, actor, auditAction, "ig_message", row.id, { player_id: player.id, channel });
       fallbackFrom = channel;
+    };
+
+    // 0) JOGO RESPONSAVEL: autoexclusão verificada imediatamente antes do
+    //    envio em qualquer canal (spec 5.4) — bloqueio absoluto, sem cascata.
+    if (player.selfExcluded) {
+      await skip("skipped_self_excluded", "jogador auto-excluído (jogo responsável)", "message.blocked_self_excluded");
       continue;
     }
+    // 1) Consentimento (rígido p/ externos; opt-out explícito p/ onsite)
+    const consentOk = ONSITE_CHANNELS.has(channel)
+      ? hasOnsiteConsent(player, leadMeta, channel)
+      : hasConsent(player, leadMeta, channel, category);
+    if (!consentOk) {
+      await skip("skipped_optout", "sem opt-in registrado para o canal", "message.blocked_optout");
+      continue;
+    }
+    // 2) Quiet hours (fuso do jogador)
     if (quiet) {
-      const row = await record(channel, "skipped_quiet", null, null, "quiet hours do jogador", rendered.body, rendered.subject, rendered.templateKey);
-      attempts.push({ message_id: row.id, channel, status: row.status });
-      fallbackFrom = channel;
+      await skip("skipped_quiet", "quiet hours do jogador", "message.blocked_quiet");
       continue;
     }
-    const cap = attrs.frequency_cap_per_day != null ? num(attrs.frequency_cap_per_day) : Infinity;
+    // 3) Frequency capping: por canal (attributes.frequency_caps) ou global
+    const caps = (attrs.frequency_caps ?? {}) as Ctx;
+    const cap = caps[channel] != null ? num(caps[channel])
+      : attrs.frequency_cap_per_day != null ? num(attrs.frequency_cap_per_day)
+      : Infinity;
     if (Number.isFinite(cap)) {
       const since = new Date(); since.setHours(0, 0, 0, 0);
       const todays = await db.select({ id: igMessages.id }).from(igMessages)
         .where(and(eq(igMessages.playerId, player.id), eq(igMessages.channel, channel), gte(igMessages.createdAt, since)));
-      const sentToday = todays.length;
-      if (sentToday >= cap) {
-        const row = await record(channel, "skipped_frequency", null, null, `cap diário ${cap} atingido`, rendered.body, rendered.subject, rendered.templateKey);
-        attempts.push({ message_id: row.id, channel, status: row.status });
-        fallbackFrom = channel;
+      if (todays.length >= cap) {
+        await skip("skipped_frequency", `cap diário ${cap} atingido para ${channel}`, "message.blocked_frequency");
         continue;
       }
     }
+    // 4) Recipiente
+    const pushTokens = (attrs.push_tokens ?? {}) as Ctx;
     const recipient =
       channel === "email" ? (lead?.email ?? "")
       : channel === "sms" || channel === "whatsapp" || channel === "viber" || channel === "ivr" ? (lead?.phone ?? String(attrs.phone ?? ""))
       : channel === "telegram" ? String(leadMeta.telegram_chat_id ?? attrs.telegram_chat_id ?? "")
-      : channel === "push" ? String(attrs.push_token ?? "device")
-      : "onsite"; // popup
+      : channel === "push" ? String(pushTokens.fcm ?? pushTokens.apns ?? attrs.push_token ?? "")
+      : "onsite"; // popup/inbox
     if (!recipient) {
-      const row = await record(channel, "skipped_no_recipient", null, null, "sem contato para o canal", rendered.body, rendered.subject, rendered.templateKey);
-      attempts.push({ message_id: row.id, channel, status: row.status });
-      fallbackFrom = channel;
+      await skip("skipped_no_recipient", "sem contato para o canal", "message.blocked_no_recipient");
       continue;
     }
+    // 5) Envio
     let result: ChannelSendResult;
-    if (["email", "sms", "whatsapp", "telegram"].includes(channel)) {
+    let sendBody = rendered.body;
+    if (channel === "email") {
+      sendBody = meta.track_opens === false
+        ? rendered.body
+        : trackEmailBody(rendered.body, messageId, baseUrlForTracking());
       result = await sendCampaignMessage({
-        channel: channel as "email" | "sms" | "whatsapp" | "telegram",
+        channel: "email", recipient, subject: rendered.subject || null, body: sendBody,
+      });
+    } else if (channel === "push") {
+      const platform = pushTokens.apns === recipient ? "apns" : pushTokens.fcm === recipient ? "fcm" : "auto";
+      const pr = await sendPushNotification({
+        token: recipient,
+        platform: platform as "fcm" | "apns" | "auto",
+        title: rendered.subject || "Notificação",
+        body: rendered.body,
+        imageUrl: meta.image_url != null ? String(meta.image_url) : undefined,
+        deepLink: meta.cta_url != null ? String(meta.cta_url) : undefined,
+        data: { message_id: messageId },
+      });
+      result = { ok: pr.ok, simulated: pr.simulated, provider: pr.provider, providerMessageId: pr.providerMessageId, error: pr.error };
+    } else if (["sms", "whatsapp", "telegram"].includes(channel)) {
+      result = await sendCampaignMessage({
+        channel: channel as "sms" | "whatsapp" | "telegram",
         recipient, subject: rendered.subject || null, body: rendered.body,
       });
     } else {
       result = { ok: true, simulated: true, provider: `simulado:${channel}`, providerMessageId: null, error: null };
     }
     const status = !result.ok ? "failed" : result.simulated ? "simulated" : "sent";
-    const row = await record(channel, status, result.provider, result.providerMessageId, result.error, rendered.body, rendered.subject, rendered.templateKey);
-    attempts.push({ message_id: row.id, channel, status, provider: result.provider });
+    const row = await record(status, result.provider, result.providerMessageId, result.error, sendBody);
+    attempts.push({
+      message_id: row.id, channel, status, provider: result.provider,
+      ...(channel === "push" ? { token_fingerprint: pushTokenFingerprint(recipient) } : {}),
+    });
+    // 6) Caixa de Entrada integrada: popup/inbox entregues viram mensagem
+    //    persistente do jogador (listagem, leitura, badge, SSE).
+    if (result.ok && ONSITE_CHANNELS.has(channel)) {
+      const expiryHours = meta.expires_in_hours != null ? num(meta.expires_in_hours) : 0;
+      await db.insert(igInboxMessages).values({
+        companyId, playerId: player.id, messageId: row.id,
+        channel: channel === "popup" ? "popup" : "inbox",
+        title: String(rendered.subject || meta.title || "Mensagem"),
+        body: sendBody,
+        ctaUrl: meta.cta_url != null ? String(meta.cta_url) : "",
+        ctaLabel: meta.cta_label != null ? String(meta.cta_label) : "",
+        expiresAt: expiryHours > 0 ? new Date(Date.now() + expiryHours * 3600000) : undefined,
+        meta: { channel, journey_run_id: input.journeyRunId ?? null, ...(meta.inbox_meta as Ctx ?? {}) },
+      });
+    }
     if (result.ok) return { delivered: true, channel, attempts };
     fallbackFrom = channel;
   }
   return { delivered: false, channel: null, attempts };
+}
+
+/* --------------------------------------------- interações e inbox (spec v2) */
+
+export const MESSAGE_INTERACTION_ACTIONS = ["opened", "clicked", "delivered", "read", "dismissed", "converted"] as const;
+export type MessageInteractionAction = (typeof MESSAGE_INTERACTION_ACTIONS)[number];
+
+const INTERACTION_STATUS_MAP: Partial<Record<MessageInteractionAction, string>> = {
+  opened: "opened", clicked: "clicked", delivered: "delivered",
+};
+
+/** Dedup de interações repetidas (pixel recarregado, clique duplo) — 5 min. */
+const INTERACTION_DEDUP_MS = 5 * 60000;
+
+/**
+ * Registra uma interação do jogador com uma mensagem (spec 4.3):
+ * OPENED/CLICKED/DELIVERED/READ/DISMISSED/CONVERTED. Atualiza o status da
+ * mensagem (clicked é final, como no webhook do provedor), marca leitura/
+ * dispensa na Caixa de Entrada e alimenta analytics/atribuição.
+ */
+export async function recordMessageInteraction(
+  companyId: string, actor: string, input: {
+    messageId: string; playerId: string; action: MessageInteractionAction;
+    amount?: number; meta?: Ctx; at?: Date;
+  },
+): Promise<{ event: IgMessageEventRow | null; message: typeof igMessages.$inferSelect; duplicate: boolean }> {
+  const [msg] = await db.select().from(igMessages)
+    .where(and(eq(igMessages.id, input.messageId), eq(igMessages.companyId, companyId))).limit(1);
+  if (!msg) throw notFound("Mensagem");
+  if (msg.playerId !== input.playerId) throw unprocessable("Mensagem não pertence ao jogador.");
+  const at = input.at ?? new Date();
+
+  const [dup] = await db.select().from(igMessageEvents)
+    .where(and(
+      eq(igMessageEvents.companyId, companyId), eq(igMessageEvents.messageId, msg.id),
+      eq(igMessageEvents.playerId, input.playerId), eq(igMessageEvents.action, input.action),
+      gte(igMessageEvents.createdAt, new Date(at.getTime() - INTERACTION_DEDUP_MS)),
+    )).limit(1);
+  if (dup) return { event: dup, message: msg, duplicate: true };
+
+  const [event] = await db.insert(igMessageEvents).values({
+    companyId, messageId: msg.id, playerId: input.playerId,
+    action: input.action, amount: input.amount != null ? moneyStr(input.amount) : undefined,
+    meta: input.meta ?? {}, createdAt: at,
+  }).returning();
+
+  const newStatus = INTERACTION_STATUS_MAP[input.action];
+  if (newStatus) {
+    const clickable = !["clicked", "failed"].includes(msg.status);
+    if (clickable) {
+      await db.update(igMessages).set({ status: newStatus, updatedAt: new Date() }).where(eq(igMessages.id, msg.id));
+    }
+  }
+  if (input.action === "read" || input.action === "dismissed") {
+    const patch = input.action === "read"
+      ? { isRead: true, readAt: new Date() }
+      : { isDismissed: true, dismissedAt: new Date() };
+    await db.update(igInboxMessages).set(patch)
+      .where(and(eq(igInboxMessages.messageId, msg.id), eq(igInboxMessages.playerId, input.playerId)));
+  }
+  await audit(companyId, actor, `message.${input.action}`, "ig_message", msg.id, {
+    player_id: input.playerId, amount: input.amount ?? null,
+  });
+  // relê para devolver o status pós-interação (não o snapshot anterior)
+  const [fresh] = await db.select().from(igMessages).where(eq(igMessages.id, msg.id)).limit(1);
+  return { event, message: fresh ?? msg, duplicate: false };
+}
+
+/**
+ * Atribuição de conversão (spec 2.6): depósito em até 24h após um envio
+ * atribui a receita à mensagem mais engajada (clicked > opened > enviado).
+ * Chamar no ingest de deposit.completed.
+ */
+export async function attributeDepositToMessages(
+  companyId: string, actor: string, player: IgPlayerRow, payload: Ctx,
+): Promise<{ message_id: string; amount: number; status: string } | null> {
+  const amount = num(payload.amount);
+  if (!(amount > 0)) return null;
+  const windowStart = new Date(Date.now() - 24 * 3600000);
+  const msgs = await db.select().from(igMessages)
+    .where(and(
+      eq(igMessages.companyId, companyId), eq(igMessages.playerId, player.id),
+      gte(igMessages.createdAt, windowStart),
+      inArray(igMessages.status, ["sent", "delivered", "opened", "clicked", "simulated"]),
+    )).orderBy(desc(igMessages.createdAt)).limit(20);
+  if (!msgs.length) return null;
+  const pick = msgs.find((m) => m.status === "clicked") ?? msgs.find((m) => m.status === "opened") ?? msgs[0];
+  const [event] = await db.insert(igMessageEvents).values({
+    companyId, messageId: pick.id, playerId: player.id,
+    action: "converted", amount: moneyStr(amount),
+    meta: { deposit: true, message_status: pick.status },
+  }).returning();
+  await audit(companyId, actor, "message.converted", "ig_message", pick.id, {
+    player_id: player.id, amount, message_status: pick.status, event_id: event.id,
+  });
+  return { message_id: pick.id, amount, status: pick.status };
+}
+
+/* ----------------------------------------------------- inbox do jogador */
+
+export interface InboxListOptions {
+  status?: "unread" | "read" | "all";
+  limit?: number;
+  before?: Date | null;
+}
+
+export async function listPlayerInbox(
+  companyId: string, playerId: string, opts: InboxListOptions = {},
+) {
+  const limit = Math.min(100, Math.max(1, opts.limit ?? 20));
+  const now = new Date();
+  const rows = await db.select().from(igInboxMessages)
+    .where(and(
+      eq(igInboxMessages.companyId, companyId), eq(igInboxMessages.playerId, playerId),
+      eq(igInboxMessages.isDismissed, false),
+      ...(opts.before ? [lt(igInboxMessages.createdAt, opts.before)] : []),
+    ))
+    .orderBy(desc(igInboxMessages.createdAt)).limit(limit);
+  const visible = rows.filter((r) => !r.expiresAt || r.expiresAt > now);
+  const filtered = opts.status === "unread" ? visible.filter((r) => !r.isRead)
+    : opts.status === "read" ? visible.filter((r) => r.isRead) : visible;
+  return filtered;
+}
+
+export async function inboxUnreadCount(companyId: string, playerId: string): Promise<number> {
+  const rows = await db.select({ isRead: igInboxMessages.isRead, expiresAt: igInboxMessages.expiresAt })
+    .from(igInboxMessages)
+    .where(and(
+      eq(igInboxMessages.companyId, companyId), eq(igInboxMessages.playerId, playerId),
+      eq(igInboxMessages.isDismissed, false), eq(igInboxMessages.isRead, false),
+    ));
+  const now = new Date();
+  return rows.filter((r) => !r.expiresAt || r.expiresAt > now).length;
+}
+
+export async function markInboxRead(
+  companyId: string, playerId: string, inboxId: string | "all",
+): Promise<number> {
+  const where = and(
+    eq(igInboxMessages.companyId, companyId), eq(igInboxMessages.playerId, playerId),
+    eq(igInboxMessages.isRead, false),
+    ...(inboxId === "all" ? [] : [eq(igInboxMessages.id, inboxId)]),
+  );
+  const updated = await db.update(igInboxMessages)
+    .set({ isRead: true, readAt: new Date() })
+    .where(where).returning({ id: igInboxMessages.id });
+  return updated.length;
+}
+
+export async function dismissInboxMessage(companyId: string, playerId: string, inboxId: string): Promise<boolean> {
+  const [row] = await db.update(igInboxMessages)
+    .set({ isDismissed: true, dismissedAt: new Date() })
+    .where(and(
+      eq(igInboxMessages.companyId, companyId), eq(igInboxMessages.playerId, playerId),
+      eq(igInboxMessages.id, inboxId),
+    )).returning({ id: igInboxMessages.id });
+  return Boolean(row);
+}
+
+/* ------------------------------------------------ LGPD/GDPR: esquecimento */
+
+/**
+ * Right to be Forgotten (spec 5.3): anonimiza o jogador e o lead vinculado.
+ *  - PII removida: nome/e-mail/telefone/documento/CPF/canais de chat do lead,
+ *    atributos/tags/consents do jogador e inbox persistente;
+ *  - jogador vira um pseudônimo estável (`anon:<hash>`) e entra em
+ *    autoexclusão permanente (nenhum envio futuro passa);
+ *  - ledger/event store são mantidos (integridade financeira/auditoria), sem
+ *    PII de contato — limitação documentada na arquitetura.
+ */
+export async function anonymizePlayerData(
+  companyId: string, actor: string, playerId: string,
+): Promise<{ player_id: string; pseudonym: string; lead_anonymized: boolean }> {
+  const player = await getPlayer(companyId, playerId);
+  const pseudonym = `anon:${hashString(`${companyId}:${playerId}`).toString(16)}`;
+  await db.update(igPlayers).set({
+    externalPlayerId: pseudonym,
+    attributes: {}, tags: [], consents: {},
+    selfExcluded: true,
+    anonymizedAt: new Date(),
+    churnRisk: null, ltvPrediction: null, anomalyScore: null, nextBestAction: null,
+    updatedAt: new Date(),
+  }).where(eq(igPlayers.id, playerId));
+  let leadAnonymized = false;
+  if (player.leadId) {
+    const [lead] = await db.select({ id: leads.id }).from(leads)
+      .where(and(eq(leads.id, player.leadId), eq(leads.companyId, companyId))).limit(1);
+    if (lead) {
+      await db.update(leads).set({
+        name: "Jogador Anonimizado",
+        email: null, phone: null, document: null, cpf: null,
+        channelUserId: null, notes: null,
+        metadata: { anonimizado: true, anonimizado_em: new Date().toISOString() },
+        updatedAt: new Date(),
+      }).where(eq(leads.id, lead.id));
+      leadAnonymized = true;
+    }
+  }
+  await db.delete(igInboxMessages).where(and(
+    eq(igInboxMessages.companyId, companyId), eq(igInboxMessages.playerId, playerId),
+  ));
+  await audit(companyId, actor, "player.anonymized", "player", playerId, {
+    pseudonym, lead_anonymized: leadAnonymized,
+  });
+  return { player_id: playerId, pseudonym, lead_anonymized: leadAnonymized };
 }
 
 /* ------------------------------------------------------------- event store */

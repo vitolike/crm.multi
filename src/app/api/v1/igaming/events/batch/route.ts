@@ -2,7 +2,7 @@ import { z } from "zod";
 import { handleApiError, ok, readJson } from "@/lib/api-response";
 import { actorOfIg, assertCanWriteIg, igContext } from "@/lib/igaming/http";
 import { ingestBatch } from "@/lib/igaming/service";
-import { eventIngestSchema } from "@/lib/igaming/validators";
+import { eventIngestSchema, normalizeEventInput } from "@/lib/igaming/validators";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,11 +16,7 @@ export async function POST(request: Request) {
     const ctx = await igContext(request, typeof body.company_id === "string" ? body.company_id : null);
     assertCanWriteIg(ctx);
     const input = schema.parse(body);
-    const r = await ingestBatch(ctx.companyId, actorOfIg(ctx), input.events.map((e) => ({
-      eventId: e.event_id, type: e.type, playerId: e.player_id ?? null,
-      externalPlayerId: e.external_player_id ?? null, leadId: e.lead_id ?? null,
-      payload: e.payload as Record<string, unknown>, occurredAt: e.occurred_at ?? null,
-    })));
+    const r = await ingestBatch(ctx.companyId, actorOfIg(ctx), input.events.map(normalizeEventInput));
     return ok({ total: r.total, processed: r.processed, duplicates: r.duplicates });
   } catch (err) { return handleApiError(err); }
 }

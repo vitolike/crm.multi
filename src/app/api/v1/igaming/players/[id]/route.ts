@@ -48,6 +48,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     if (input.vip_tier !== undefined) patch.vipTier = input.vip_tier;
     if (input.tags !== undefined) patch.tags = input.tags;
     if (input.level !== undefined) patch.level = input.level;
+    if (input.self_excluded !== undefined) patch.selfExcluded = input.self_excluded;
     if (input.attributes !== undefined) patch.attributes = { ...(player.attributes as object), ...input.attributes };
     if (input.consents !== undefined) patch.consents = { ...(player.consents as object), ...input.consents };
     const [row] = await db.update(igPlayers).set(patch).where(eq(igPlayers.id, id)).returning();

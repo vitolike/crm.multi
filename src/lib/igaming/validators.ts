@@ -45,16 +45,112 @@ export const playerUpsertSchema = z.object({
 
 export const playerPatchSchema = playerUpsertSchema.partial().extend({
   level: z.number().int().min(1).max(1000).optional(),
+  self_excluded: z.boolean().optional(),
 });
+
+/* --------------------------------------------- ingestão (contrato spec v2) */
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Aceita os DOIS formatos do contrato:
+ *  - interno:  { event_id, type, player_id(uuid), payload, occurred_at }
+ *  - spec v2:  { event_id, event_name, player_id(externo), properties, timestamp }
+ * `player_id` não-UUID é tratado como external_player_id; nomes snake_case
+ * comuns são mapeados para os tipos canônicos do catálogo (o resto passa
+ * como evento customizado).
+ */
+const EVENT_NAME_ALIASES: Record<string, string> = {
+  user_registered: "player.registered",
+  deposit_completed: "deposit.completed",
+  deposit_failed: "deposit.failed",
+  login: "session.started",
+  logout: "session.ended",
+  bonus_expired: "bonus.expired",
+};
 
 export const eventIngestSchema = z.object({
   event_id: z.string().min(1).max(300),
-  type: z.string().min(1).max(120),
-  player_id: uuidOpt,
+  type: z.string().min(1).max(120).optional(),
+  event_name: z.string().min(1).max(120).optional(),
+  player_id: z.string().max(200).optional().nullable(),
   external_player_id: z.string().max(200).optional().nullable(),
   lead_id: uuidOpt,
   payload: record.default({}),
+  properties: record.optional(),
   occurred_at: z.string().datetime().optional().nullable(),
+  timestamp: z.string().datetime().optional().nullable(),
+}).refine((d) => Boolean(d.type || d.event_name), {
+  message: "type (ou event_name) é obrigatório", path: ["type"],
+});
+
+export type EventIngestInput = z.infer<typeof eventIngestSchema>;
+
+export function normalizeEventInput(e: EventIngestInput) {
+  const rawPlayerId = typeof e.player_id === "string" ? e.player_id.trim() : "";
+  const playerId = rawPlayerId && UUID_RE.test(rawPlayerId) ? rawPlayerId : null;
+  const externalPlayerId = e.external_player_id
+    ?? (rawPlayerId && !playerId ? rawPlayerId : null);
+  const rawType = e.type ?? e.event_name ?? "";
+  return {
+    eventId: e.event_id,
+    type: EVENT_NAME_ALIASES[rawType] ?? rawType,
+    playerId,
+    externalPlayerId,
+    leadId: e.lead_id ?? null,
+    payload: (e.properties ?? e.payload ?? {}) as Record<string, unknown>,
+    occurredAt: e.occurred_at ?? e.timestamp ?? null,
+  };
+}
+
+/* ------------------------------------------------ spec v2: novos contratos */
+
+export const messageInteractionSchema = z.object({
+  player_id: uuidOpt,
+  external_player_id: z.string().max(200).optional(),
+  message_id: z.string().uuid().optional(),
+  // case-insensitive: a spec usa "CLICKED", o domínio usa "clicked"
+  action: z.string().min(1).max(30)
+    .transform((s) => s.toLowerCase())
+    .pipe(z.enum(["opened", "clicked", "delivered", "read", "dismissed", "converted"])),
+  amount: z.number().min(0).optional(),
+  timestamp: z.string().datetime().optional().nullable(),
+  meta: record.default({}),
+});
+
+export const selfExcludeSchema = z.object({
+  excluded: z.boolean().default(true),
+  reason: z.string().max(500).optional(),
+});
+
+export const segmentImportSchema = z.object({
+  name: z.string().min(1).max(200),
+  // formData chega como string: "false" NÃO pode virar true (coerce.bool faria)
+  overwrite: z.preprocess(
+    (v) => (v == null || v === "" ? undefined
+      : typeof v === "string" ? ["true", "1", "on"].includes(v.toLowerCase()) : v),
+    z.boolean().default(false),
+  ),
+  expires_at: z.string().datetime().optional().nullable(),
+});
+
+export const blueprintCreateSchema = z.object({
+  blueprint_key: z.enum(["onboarding", "engagement", "retention", "reactivation"]),
+  name: z.string().min(1).max(200).optional(),
+});
+
+export const abDecideSchema = z.object({
+  min_sample: z.number().int().min(1).max(100000).default(30),
+  metric: z.enum(["open_rate", "ctr", "conv_rate"]).default("conv_rate"),
+});
+
+export const rfmRunSchema = z.object({
+  window_days: z.number().int().min(1).max(365).default(30),
+});
+
+export const agentInvokeSchema = z.object({
+  tool: z.enum(["campaign_metrics", "player_summary", "draft_template", "suggest_segments"]),
+  args: record.default({}),
 });
 
 export const journeyNodeSchema = z.object({
@@ -110,7 +206,7 @@ export const segmentCreateSchema = z.object({
 });
 
 export const templateCreateSchema = z.object({
-  channel: z.enum(["email", "sms", "whatsapp", "telegram", "push", "popup", "viber", "ivr"]),
+  channel: z.enum(["email", "sms", "whatsapp", "telegram", "push", "popup", "inbox", "viber", "ivr"]),
   template_key: z.string().min(1).max(120),
   name: z.string().max(200).default(""),
   subject: z.string().max(500).default(""),
@@ -129,7 +225,7 @@ export const templateRenderSchema = z.object({
 export const sendMessageSchema = z.object({
   player_id: uuidOpt,
   external_player_id: z.string().max(200).optional(),
-  channels: z.array(z.enum(["email", "sms", "whatsapp", "telegram", "push", "popup", "viber", "ivr"])).min(1).max(8),
+  channels: z.array(z.enum(["email", "sms", "whatsapp", "telegram", "push", "popup", "inbox", "viber", "ivr"])).min(1).max(8),
   template_key: z.string().max(120).optional(),
   subject: z.string().max(500).optional(),
   body: z.string().max(20000).optional(),

@@ -30,6 +30,19 @@ const paths = [
   "/igaming/ai/models", "/igaming/ai/score", "/igaming/ai/score-batch",
   "/igaming/ai/evaluate", "/igaming/ai/drift",
   "/igaming/analytics/overview", "/igaming/analytics/campaigns",
+  // spec v2 — Automação de CRM & Gamificação (migration 0017)
+  "/igaming/players/{id}/self-exclude", "/igaming/players/{id}/forget",
+  "/igaming/players/{id}/inbox", "/igaming/players/{id}/inbox/unread-count",
+  "/igaming/players/{id}/inbox/{inboxId}", "/igaming/players/{id}/inbox/{inboxId}/read",
+  "/igaming/players/{id}/stream",
+  "/igaming/messages/{id}/interaction",
+  "/igaming/track/{messageId}/open", "/igaming/track/{messageId}/click",
+  "/igaming/segments/import", "/igaming/segments/imports/{id}",
+  "/igaming/segments/imports/{id}/dispatch",
+  "/igaming/rfm/run",
+  "/igaming/journey-blueprints", "/igaming/journeys/from-blueprint",
+  "/igaming/journeys/{id}/ab-results", "/igaming/journeys/{id}/ab-decide",
+  "/igaming/agent/tools", "/igaming/agent/invoke",
 ];
 
 /** GET /api/v1/igaming/openapi — OpenAPI 3.1 (resumo; schemas em src/lib/igaming/validators.ts). */

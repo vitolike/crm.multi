@@ -1,9 +1,10 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db/client";
 import {
   igAccumulators, igAutomationRules, igEvents, igJourneyEventLog, igJourneys,
-  igJourneyRuns, igLevels, igMedals, igMinigamePlays, igMinigames, igMissions, igPlayerMedals,
-  igPlayerMissions, igPlayers, igRedemptions, igRuleExecutions, igSegments, igStoreItems,
+  igJourneyRuns, igLevels, igMedals, igMessageEvents, igMessages, igMinigamePlays,
+  igMinigames, igMissions, igPlayerMedals, igPlayerMissions, igPlayers, igRedemptions,
+  igRuleExecutions, igSegmentImports, igSegments, igStoreItems,
   igTournamentEntries, igTournaments,
   type IgPlayerRow,
 } from "@/db/schema";
@@ -14,8 +15,13 @@ import {
   type ConditionTree, type Ctx, parseConditionTreeSafe,
 } from "./domain";
 import {
-  applyLedger, audit, buildPlayerContext, getPlayer, grantBonus, grantPoints,
-  moneyStr, num, recordEventOnly, resolveTemplate, round4, sendPlayerMessage,
+  abVariantMetrics, computeRfm, getBlueprint, journeyCooldownActive,
+  parseSegmentImportCsv, parseWaitTimeout, pickAbWinner, validateBlueprint,
+} from "./automation";
+import {
+  applyLedger, audit, buildPlayerContext, findPlayerByExternal, getPlayer, grantBonus,
+  grantPoints, moneyStr, num, recordEventOnly, resolveTemplate, round4, sendPlayerMessage,
+  upsertPlayer,
   type Exec,
 } from "./core";
 
@@ -252,11 +258,37 @@ export async function runJourneyEngine(
         nextRunAt: d.resumeAt, waitingForEvent: d.waitForNextSession ? "session.started" : null,
       };
     } else if (node.type === "wait_for_event") {
+      // Spec v2: espera por evento COM timeout opcional. A run estaciona no
+      // próprio nó de espera; a retomada acontece por:
+      //   - evento (handleWaitingResumes marca context.__resume_event) → ramo `next`;
+      //   - timeout (dispatch marca context.__timeout quando nextRunAt vence)
+      //     → ramo `next_timeout` (config ou nó), caindo em `next` se ausente.
       const ev = String(config.event ?? config.event_type ?? "");
-      path.push({ ...rec, result: `waiting:${ev}`, effects: undefined });
-      const next = pick(node.next);
-      context.effects = effects;
-      return { state: "waiting", currentNodeId: next, variant, context, path, nextRunAt: null, waitingForEvent: ev || null };
+      const resumeEvent = typeof context.__resume_event === "string" ? context.__resume_event : null;
+      const timeoutHit = context.__timeout === true;
+      if (resumeEvent || timeoutHit) {
+        delete context.__resume_event;
+        delete context.__timeout;
+        const timeoutTarget = String(config.next_timeout ?? node.next_timeout ?? "");
+        const target = timeoutHit && !resumeEvent && byId.has(timeoutTarget)
+          ? timeoutTarget
+          : pick(node.next);
+        path.push({ ...rec, result: timeoutHit && !resumeEvent ? `timeout:${ev}` : `event:${resumeEvent ?? ev}` });
+        currentId = target;
+      } else {
+        const timeoutMs = parseWaitTimeout(config);
+        path.push({
+          ...rec,
+          result: `waiting:${ev}`,
+          timeout_at: timeoutMs ? new Date(Date.now() + timeoutMs).toISOString() : null,
+        });
+        context.effects = effects;
+        return {
+          state: "waiting", currentNodeId: node.id, variant, context, path,
+          nextRunAt: timeoutMs ? new Date(Date.now() + timeoutMs) : null,
+          waitingForEvent: ev || null,
+        };
+      }
     } else if (node.type === "action") {
       const acts = Array.isArray(config.actions) ? config.actions : [];
       const eff = await executeActions(companyId, actor, run.player, acts, {
@@ -303,7 +335,7 @@ export async function runJourneyEngine(
 export async function enrollJourney(
   companyId: string, actor: string, journeyId: string, playerId: string,
   opts: { defer?: boolean; allowDraft?: boolean } = {},
-): Promise<{ run: typeof igJourneyRuns.$inferSelect; duplicate: boolean }> {
+): Promise<{ run: typeof igJourneyRuns.$inferSelect; duplicate: boolean; reason?: "cooldown" }> {
   const journey = (await db.select().from(igJourneys)
     .where(and(eq(igJourneys.id, journeyId), eq(igJourneys.companyId, companyId))).limit(1))[0];
   if (!journey) throw notFound("Jornada");
@@ -311,10 +343,21 @@ export async function enrollJourney(
     throw unprocessable(`Jornada não publicada (status=${journey.status}).`);
   }
   const player = await getPlayer(companyId, playerId);
-  const existing = (await db.select().from(igJourneyRuns)
-    .where(and(eq(igJourneyRuns.journeyId, journeyId), eq(igJourneyRuns.playerId, playerId))).limit(50))
-    .find((r) => r.state === "active" || r.state === "waiting");
+  const priorRuns = (await db.select().from(igJourneyRuns)
+    .where(and(eq(igJourneyRuns.journeyId, journeyId), eq(igJourneyRuns.playerId, playerId))).limit(50));
+  const existing = priorRuns.find((r) => r.state === "active" || r.state === "waiting");
   if (existing) return { run: existing, duplicate: true };
+  // Cool-down (spec 2.3): impede reentrada na mesma jornada dentro da janela
+  // settings.journey_cooldown_hours (0 = sem cool-down).
+  const cooldownHours = num((journeyDef(journey).settings ?? {} as Ctx).journey_cooldown_hours ?? 0);
+  if (cooldownHours > 0) {
+    const lastEnded = priorRuns
+      .filter((r) => (r.state === "completed" || r.state === "failed") && r.endedAt)
+      .sort((a, b) => (b.endedAt as Date).getTime() - (a.endedAt as Date).getTime())[0];
+    if (journeyCooldownActive(lastEnded?.endedAt, cooldownHours)) {
+      return { run: lastEnded!, duplicate: true, reason: "cooldown" };
+    }
+  }
   const def = journeyDef(journey);
   let run;
   try {
@@ -406,8 +449,13 @@ export async function handleWaitingResumes(
   let resumed = 0;
   for (const run of runs) {
     if (run.waitingForEvent && run.waitingForEvent !== eventType) continue;
-    await db.update(igJourneyRuns).set({ state: "active", waitingForEvent: null, updatedAt: new Date() })
-      .where(eq(igJourneyRuns.id, run.id));
+    // __resume_event: o nó de espera (formato atual) retoma pelo ramo do evento;
+    // runs antigas (nó já avançado) ignoram a marca sem efeito colateral.
+    await db.update(igJourneyRuns).set({
+      state: "active", waitingForEvent: null,
+      context: { ...(run.context as Ctx), __resume_event: eventType },
+      updatedAt: new Date(),
+    }).where(eq(igJourneyRuns.id, run.id));
     await processJourneyRun(companyId, actor, run.id, payload);
     resumed++;
   }
@@ -426,7 +474,7 @@ export async function triggerJourneysOnEvent(
     const ev = String(trigger.event ?? trigger.event_type ?? "");
     if (ev !== eventType && ev !== "*") continue;
     const r = await enrollJourney(companyId, actor, j.id, playerId);
-    out.push({ journey_id: j.id, run_id: r.run.id, duplicate: r.duplicate, state: r.run.state });
+    out.push({ journey_id: j.id, run_id: r.run.id, duplicate: r.duplicate, state: r.run.state, ...(r.reason ? { reason: r.reason } : {}) });
   }
   return out;
 }
@@ -1024,6 +1072,328 @@ export async function enrollScheduledJourneys(companyId: string, actor: string):
     await audit(companyId, actor, "journey.scheduled_enroll", "journey", j.id, { members: memberIds.length });
   }
   return enrolled;
+}
+
+/* ============================ spec v2 — Automação de CRM ==================== */
+
+/* ------------------------------------------------------------------- RFM */
+
+/**
+ * Job RFM (spec 2.2.4): scores 1–5 de Recência/Frequência/Valor + cluster
+ * para cada jogador, gravados em ig_players.rfm_score/rfm_cluster e
+ * expostos no contexto (segmentos/regras/jornadas usam rfm_score/rfm_cluster).
+ * Rodar via cron (POST /rfm/run) — recomendado diário.
+ */
+export async function runRfmBatch(
+  companyId: string, actor: string, opts: { windowDays?: number } = {},
+): Promise<{ scored: number; by_cluster: Record<string, number>; window_days: number }> {
+  const windowDays = opts.windowDays ?? 30;
+  const players = await db.select().from(igPlayers).where(eq(igPlayers.companyId, companyId));
+  const byCluster: Record<string, number> = {};
+  let scored = 0;
+  for (const p of players) {
+    const { features } = await buildPlayerContext(companyId, p);
+    const days = Math.min(features.days_since_last_deposit, features.days_since_last_bet);
+    const rfm = computeRfm({
+      daysSinceLastActivity: days,
+      activityCount: features.deposits_30d,
+      monetary: features.deposit_sum_30d,
+      windowDays,
+      neverActive: features.bet_count_total === 0 && features.deposit_count_total === 0,
+    });
+    await db.update(igPlayers).set({
+      rfmScore: rfm.score, rfmCluster: rfm.cluster, updatedAt: new Date(),
+    }).where(eq(igPlayers.id, p.id));
+    byCluster[rfm.cluster] = (byCluster[rfm.cluster] ?? 0) + 1;
+    scored++;
+  }
+  await audit(companyId, actor, "rfm.batch", "player", "", { scored, by_cluster: byCluster, window_days: windowDays });
+  return { scored, by_cluster: byCluster, window_days: windowDays };
+}
+
+/* --------------------------------------------- importação CSV de segmento */
+
+const SEGMENT_IMPORT_CHUNK = 500;
+const SEGMENT_IMPORT_MAX_ROWS = 50000;
+const SEGMENT_IMPORT_MAX_ERRORS = 200;
+
+export interface SegmentImportInput {
+  name: string;
+  csv: string;
+  overwrite?: boolean;
+  expiresAt?: Date | null;
+}
+
+/**
+ * Cria job de importação de segmento (spec 2.2.5 + API 4.4): parseia o CSV,
+ * cria/reaproveita o segmento estático e estagia as linhas para processamento
+ * em chunks (POST /segments/imports/:id/dispatch, retomável).
+ */
+export async function createSegmentImport(
+  companyId: string, actor: string, input: SegmentImportInput,
+) {
+  const parsed = parseSegmentImportCsv(input.csv, { maxRows: SEGMENT_IMPORT_MAX_ROWS });
+  if (!parsed.rows.length) {
+    throw unprocessable(`CSV sem linhas válidas: ${parsed.errors[0]?.message ?? "verifique o arquivo"}`, {
+      errors: parsed.errors.slice(0, 50), truncated: parsed.truncated,
+    });
+  }
+  let segment = (await db.select().from(igSegments)
+    .where(and(eq(igSegments.companyId, companyId), eq(igSegments.name, input.name))).limit(1))[0] ?? null;
+  if (segment && !segment.isDynamic && input.overwrite !== true) {
+    throw conflict(`Segmento estático "${input.name}" já existe (use overwrite=true).`);
+  }
+  if (segment && input.overwrite === true) {
+    segment = (await db.update(igSegments).set({
+      memberPlayerIds: [], memberCount: 0, evaluatedAt: new Date(), updatedAt: new Date(),
+    }).where(eq(igSegments.id, segment.id)).returning())[0];
+  }
+  if (!segment) {
+    segment = (await db.insert(igSegments).values({
+      companyId, name: input.name, definition: {}, isDynamic: false,
+      memberPlayerIds: [], memberCount: 0,
+    }).returning())[0];
+  }
+  const [job] = await db.insert(igSegmentImports).values({
+    companyId, name: input.name, segmentId: segment.id,
+    status: "queued", totalRows: parsed.rows.length,
+    rows: parsed.rows.map((r) => ({ id: r.externalPlayerId, extras: r.extras })),
+    errors: parsed.errors.slice(0, SEGMENT_IMPORT_MAX_ERRORS),
+    expiresAt: input.expiresAt ?? undefined,
+    createdBy: actor,
+  }).returning();
+  await audit(companyId, actor, "segment_import.created", "segment_import", job.id, {
+    segment_id: segment.id, rows: parsed.rows.length, failed: parsed.errors.length,
+  });
+  return { job, segment, parse: { rows: parsed.rows.length, errors: parsed.errors.length, truncated: parsed.truncated } };
+}
+
+/** Processa o próximo chunk de linhas de um job de importação (retomável). */
+export async function processSegmentImportChunk(
+  companyId: string, actor: string, jobId: string,
+): Promise<{
+  job_id: string; status: string; processed: number; remaining: number;
+  imported_rows: number; failed_rows: number; done: boolean;
+}> {
+  const [job] = await db.select().from(igSegmentImports)
+    .where(and(eq(igSegmentImports.id, jobId), eq(igSegmentImports.companyId, companyId))).limit(1);
+  if (!job) throw notFound("Importação de segmento");
+  if (["completed", "expired", "failed"].includes(job.status)) {
+    return {
+      job_id: job.id, status: job.status, processed: 0, remaining: 0,
+      imported_rows: job.importedRows, failed_rows: job.failedRows, done: true,
+    };
+  }
+  const pending = (job.rows ?? []) as Array<{ id?: string; extras?: Ctx }>;
+  const chunk = pending.slice(0, SEGMENT_IMPORT_CHUNK);
+  const errors = [...((job.errors ?? []) as unknown[])];
+  const memberIds = new Set<string>();
+  // membros atuais do segmento (preserva importações anteriores)
+  if (job.segmentId) {
+    const seg = (await db.select().from(igSegments)
+      .where(eq(igSegments.id, job.segmentId)).limit(1))[0];
+    for (const id of seg?.memberPlayerIds ?? []) memberIds.add(id);
+  }
+  let imported = 0;
+  let failed = 0;
+  for (const row of chunk) {
+    try {
+      const extId = String(row?.id ?? "").trim();
+      if (!extId) throw new Error("id vazio");
+      let player = await findPlayerByExternal(companyId, extId);
+      if (!player) {
+        player = (await upsertPlayer(companyId, actor, { externalPlayerId: extId })).player;
+      }
+      const extras = (row?.extras ?? {}) as Ctx;
+      if (Object.keys(extras).length) {
+        await db.update(igPlayers).set({
+          attributes: { ...((player.attributes ?? {}) as Ctx), ...extras },
+          updatedAt: new Date(),
+        }).where(eq(igPlayers.id, player.id));
+      }
+      memberIds.add(player.id);
+      imported++;
+    } catch (err) {
+      failed++;
+      if (errors.length < SEGMENT_IMPORT_MAX_ERRORS) {
+        errors.push({ id: row?.id ?? null, message: err instanceof Error ? err.message : String(err) });
+      }
+    }
+  }
+  const remainingRows = pending.slice(chunk.length);
+  const done = remainingRows.length === 0;
+  const memberList = [...memberIds].slice(0, 100000);
+  if (job.segmentId) {
+    await db.update(igSegments).set({
+      memberPlayerIds: memberList, memberCount: memberList.length,
+      evaluatedAt: new Date(), updatedAt: new Date(),
+    }).where(eq(igSegments.id, job.segmentId));
+  }
+  const [updated] = await db.update(igSegmentImports).set({
+    status: done ? "completed" : "processing",
+    rows: done ? [] : remainingRows,
+    importedRows: job.importedRows + imported,
+    failedRows: job.failedRows + failed,
+    errors: errors.slice(0, SEGMENT_IMPORT_MAX_ERRORS),
+    updatedAt: new Date(),
+  }).where(eq(igSegmentImports.id, job.id)).returning();
+  if (done) {
+    await audit(companyId, actor, "segment_import.completed", "segment_import", job.id, {
+      imported: updated.importedRows, failed: updated.failedRows, members: memberList.length,
+    });
+  }
+  return {
+    job_id: job.id, status: updated.status, processed: chunk.length,
+    remaining: remainingRows.length,
+    imported_rows: updated.importedRows, failed_rows: updated.failedRows, done,
+  };
+}
+
+/** Expira jobs concluídos além de expires_at: limpa os membros do segmento. */
+export async function expireSegmentImports(companyId: string, actor: string): Promise<number> {
+  const now = new Date();
+  const due = await db.select().from(igSegmentImports)
+    .where(and(
+      eq(igSegmentImports.companyId, companyId), eq(igSegmentImports.status, "completed"),
+    ));
+  let expired = 0;
+  for (const job of due) {
+    if (!job.expiresAt || job.expiresAt > now) continue;
+    await db.update(igSegmentImports).set({ status: "expired", updatedAt: now }).where(eq(igSegmentImports.id, job.id));
+    if (job.segmentId) {
+      await db.update(igSegments).set({
+        memberPlayerIds: [], memberCount: 0, updatedAt: now,
+      }).where(eq(igSegments.id, job.segmentId));
+    }
+    expired++;
+  }
+  if (expired) {
+    await audit(companyId, actor, "segment_import.expired", "segment_import", "", { expired });
+  }
+  return expired;
+}
+
+/* ------------------------------------------------- blueprints de jornada */
+
+/** Cria jornada rascunho a partir de um blueprint dos 4 pilares (spec 2.7). */
+export async function createJourneyFromBlueprint(
+  companyId: string, actor: string, input: { blueprint_key: string; name?: string },
+) {
+  const bp = getBlueprint(input.blueprint_key);
+  if (!bp) throw notFound(`Blueprint "${input.blueprint_key}"`);
+  const errors = validateBlueprint(bp.definition);
+  if (errors.length) throw unprocessable(`Blueprint inválido: ${errors.join("; ")}`);
+  const [journey] = await db.insert(igJourneys).values({
+    companyId,
+    name: input.name?.trim() || bp.name,
+    status: "draft",
+    definition: bp.definition as Ctx,
+    schedule: (bp.definition.schedule ?? {}) as Ctx,
+    createdBy: actor,
+  }).returning();
+  await audit(companyId, actor, "journey.created_from_blueprint", "journey", journey.id, {
+    blueprint: bp.key,
+  });
+  return { journey, blueprint: { key: bp.key, pillar: bp.pillar, description: bp.description } };
+}
+
+/* ------------------------------------------------ A/B: resultados e decisão */
+
+export interface AbVariantResult {
+  variant: string;
+  runs: number;
+  sent: number;
+  opened: number;
+  clicked: number;
+  converted: number;
+  open_rate: number;
+  ctr: number;
+  conv_rate: number;
+}
+
+/**
+ * Métricas por variante de uma jornada (spec 2.6): envios, aberturas,
+ * cliques e conversões (depósitos atribuídos em até 24h via
+ * ig_message_events) + preview da decisão (uplift vs. controle).
+ */
+export async function journeyAbResults(
+  companyId: string, journeyId: string,
+): Promise<{ journey_id: string; variants: AbVariantResult[]; decision: ReturnType<typeof pickAbWinner> }> {
+  const journey = (await db.select().from(igJourneys)
+    .where(and(eq(igJourneys.id, journeyId), eq(igJourneys.companyId, companyId))).limit(1))[0];
+  if (!journey) throw notFound("Jornada");
+  const runs = await db.select().from(igJourneyRuns)
+    .where(and(eq(igJourneyRuns.companyId, companyId), eq(igJourneyRuns.journeyId, journeyId)))
+    .limit(20000);
+  const runVariant = new Map(runs.map((r) => [r.id, r.variant ?? "none"]));
+  const runIds = runs.map((r) => r.id);
+  const messages = runIds.length
+    ? await db.select().from(igMessages)
+        .where(and(eq(igMessages.companyId, companyId), inArray(igMessages.journeyRunId, runIds)))
+        .limit(50000)
+    : [];
+  const msgIds = messages.map((m) => m.id);
+  const conversions = msgIds.length
+    ? await db.select().from(igMessageEvents)
+        .where(and(
+          eq(igMessageEvents.companyId, companyId),
+          eq(igMessageEvents.action, "converted"),
+          inArray(igMessageEvents.messageId, msgIds),
+        )).limit(50000)
+    : [];
+  const convertedByMessage = new Map<string, number>();
+  for (const ev of conversions) {
+    convertedByMessage.set(ev.messageId, (convertedByMessage.get(ev.messageId) ?? 0) + 1);
+  }
+  const counts = new Map<string, AbVariantResult>();
+  const bucket = (variant: string): AbVariantResult => {
+    if (!counts.has(variant)) {
+      counts.set(variant, {
+        variant, runs: 0, sent: 0, opened: 0, clicked: 0, converted: 0,
+        open_rate: 0, ctr: 0, conv_rate: 0,
+      });
+    }
+    return counts.get(variant)!;
+  };
+  for (const r of runs) bucket(r.variant ?? "none").runs++;
+  for (const m of messages) {
+    const b = bucket(runVariant.get(m.journeyRunId ?? "") ?? "none");
+    if (["sent", "delivered", "opened", "clicked", "simulated"].includes(m.status)) b.sent++;
+    if (["opened", "clicked"].includes(m.status)) b.opened++;
+    if (m.status === "clicked") b.clicked++;
+    b.converted += convertedByMessage.get(m.id) ?? 0;
+  }
+  const variants = [...counts.values()].map((v) => abVariantMetrics(v));
+  const decision = pickAbWinner({ variants, minSample: 30 });
+  return { journey_id: journeyId, variants, decision };
+}
+
+/**
+ * Decide a variante vencedora e a passa a receber 100% do tráfego
+ * (settings.percent_b = 100|0), mantendo o holdout — o split determinístico
+ * existente faz o "envio automático da vencedora" nas próximas entradas.
+ */
+export async function decideAbWinner(
+  companyId: string, actor: string, journeyId: string,
+  opts: { min_sample?: number; metric?: "open_rate" | "ctr" | "conv_rate" } = {},
+) {
+  const journey = (await db.select().from(igJourneys)
+    .where(and(eq(igJourneys.id, journeyId), eq(igJourneys.companyId, companyId))).limit(1))[0];
+  if (!journey) throw notFound("Jornada");
+  const { variants, decision } = await journeyAbResults(companyId, journeyId);
+  if (!decision.winner) throw unprocessable(decision.reason || "sem variante vencedora elegível");
+  const def = journeyDef(journey);
+  const settings = { ...((def.settings ?? {}) as Ctx) };
+  settings.percent_b = decision.winner === "B" ? 100 : 0;
+  settings.winner_variant = decision.winner;
+  settings.ab_decision = { ...decision, decided_at: new Date().toISOString() };
+  const [updated] = await db.update(igJourneys).set({
+    definition: { ...def, settings } as Ctx, updatedAt: new Date(),
+  }).where(eq(igJourneys.id, journeyId)).returning();
+  await audit(companyId, actor, "journey.ab_decided", "journey", journeyId, {
+    winner: decision.winner, significant: decision.significant, uplift: decision.uplift, metric: decision.metric,
+  });
+  return { journey_id: journeyId, decision, variants, journey: updated };
 }
 
 export type { IgPlayerRow };
