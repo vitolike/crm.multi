@@ -32,6 +32,7 @@ import {
   Target,
   Ticket,
   TrendingUp,
+  Trophy,
   Upload,
   UserCog,
   Users,
@@ -53,6 +54,7 @@ const groups: { label: string; items: NavItem[] }[] = [
     items: [
       { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
       { href: "/leads", label: "Leads", icon: Users },
+      { href: "/listas", label: "Listas", icon: Trophy },
       { href: "/pipeline", label: "Pipeline", icon: SquareKanban },
       { href: "/campaigns", label: "Campanhas", icon: Megaphone },
       { href: "/import", label: "Importar", icon: Upload, operatorOnly: true },
@@ -80,7 +82,7 @@ const groups: { label: string; items: NavItem[] }[] = [
       { href: "/knowledge", label: "Conhecimento", icon: BookOpen },
       { href: "/automation", label: "Automação", icon: Workflow },
       { href: "/insights", label: "Insights CX", icon: TrendingUp },
-      { href: "/integrations", label: "Bot & IA (chat)", icon: Bot },
+      { href: "/chat/knowledge", label: "Bot & IA (chat)", icon: Bot },
     ],
   },
   {
@@ -119,7 +121,8 @@ function focusGlobalSearch() {
 
 export function Sidebar({ isAdmin = false, canImport = false }: { isAdmin?: boolean; canImport?: boolean }) {
   const pathname = usePathname();
-  const [collapsed, setCollapsed] = useState(false);
+  // Começa colapsado por padrão; a preferência salva no localStorage prevalece.
+  const [collapsed, setCollapsed] = useState(true);
 
   useEffect(() => {
     try {
