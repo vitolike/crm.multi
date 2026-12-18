@@ -1,6 +1,8 @@
 import { Plug2 } from "lucide-react";
 import { DbErrorPanel } from "@/components/db-error";
 import { IntegrationsCatalog, type CatalogCardData } from "@/components/integrations-catalog";
+import { EmailSenderPool } from "@/components/email-sender-pool";
+import { listEmailSenderAccounts } from "@/lib/email/sender-pool";
 import { resolveCatalog } from "@/lib/integrations/connections";
 import { getScope } from "@/lib/scope";
 import { listCompanies } from "@/lib/services";
@@ -29,6 +31,13 @@ export default async function IntegrationsPage() {
     console.error("[integrations] catálogo:", err);
     return resolveCatalog(null);
   });
+  const pool = companyId
+    ? await listEmailSenderAccounts(companyId).catch((err) => {
+        console.error("[integrations] pool de e-mail:", err);
+        return { accounts: [], tableMissing: false };
+      })
+    : { accounts: [], tableMissing: false };
+
   const cards: CatalogCardData[] = items.map((item) => ({
     providerId: item.provider.id,
     name: item.provider.name,
@@ -69,6 +78,14 @@ export default async function IntegrationsPage() {
           (migration 0005). Até lá o catálogo mostra apenas o status global via <span className="font-mono">.env</span>.
         </div>
       )}
+
+      <EmailSenderPool
+        companyId={companyId}
+        companyName={companyName}
+        canManage={canManage}
+        accounts={pool.accounts}
+        tableMissing={pool.tableMissing}
+      />
 
       <IntegrationsCatalog items={cards} companyId={companyId} companyName={companyName} canManage={canManage} />
     </div>

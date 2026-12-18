@@ -19,6 +19,13 @@ import { isTransientError, sendCampaignMessage } from "./campaign-providers";
 import { renderTemplateValues } from "./email/compile";
 import { dispatchCampaignSentEvent } from "./integrations/automation-events";
 import { resolveSenders, type ResolvedSender } from "./integrations/connections";
+import {
+  completeEmailSend,
+  reserveEmailSend,
+  resolveEmailPool,
+  type PoolSender,
+} from "./email/sender-pool";
+import { chooseEmailSender } from "./email/sender-pool-domain";
 import type {
   CampaignCreateInput,
   CampaignListQuery,
@@ -584,6 +591,8 @@ export interface ProcessSummary {
   sent: number;
   simulated: number;
   failed: number;
+  /** Entregas de e-mail aguardando capacidade do pool (cota/limite-hora). */
+  deferred: number;
   remaining: number;
   status: Campaign["status"];
 }
@@ -605,6 +614,7 @@ export async function processCampaignBatch(campaignId: string, limit = 200): Pro
       sent: 0,
       simulated: 0,
       failed: 0,
+      deferred: 0,
       remaining: await pendingCount(),
       status: campaign.status,
     };
@@ -650,10 +660,37 @@ export async function processCampaignBatch(campaignId: string, limit = 200): Pro
     }
   }
 
+  // Pool de e-mail (0016): com contas cadastradas, o canal e-mail envia
+  // SOMENTE pelo pool — várias contas simultâneas, cada uma com sua cota e
+  // limite por hora. Provedor fixado na campanha restringe o pool àquele
+  // serviço (todas as contas dele). Sem contas, vale o legado acima.
+  const emailPool = await resolveEmailPool(campaign.companyId).catch((err) => {
+    console.error("[campaigns] pool de e-mail indisponível, usando legado:", err);
+    return { hasAccounts: false, senders: [] as PoolSender[] };
+  });
+  const poolSenders: PoolSender[] = (
+    emailSettings.provider
+      ? emailPool.senders.filter((s) => s.providerId === emailSettings.provider)
+      : emailPool.senders
+  ).map((s) =>
+    emailSettings.from_email || emailSettings.from_name
+      ? {
+          ...s,
+          config: {
+            ...s.config,
+            ...(emailSettings.from_email ? { fromEmail: emailSettings.from_email } : {}),
+            ...(emailSettings.from_name ? { fromName: emailSettings.from_name } : {}),
+          },
+        }
+      : s,
+  );
+  const poolBatchSent = new Map<string, number>();
+
   let processed = 0;
   let sent = 0;
   let simulated = 0;
   let failed = 0;
+  let deferred = 0;
 
   for (const delivery of batch) {
     // Pausa/cancelamento no meio do lote interrompe o processamento.
@@ -664,38 +701,91 @@ export async function processCampaignBatch(campaignId: string, limit = 200): Pro
       .limit(1);
     if (!fresh || fresh.status !== "sending") break;
 
-    const channelSenders = sendersByChannel.get(delivery.channel) ?? [];
-    let result = await sendCampaignMessage(
-      {
-        channel: delivery.channel,
-        recipient: delivery.recipient,
-        subject: delivery.subject,
-        body: delivery.body,
-        html: delivery.html,
-        replyTo: emailSettings.reply_to,
-      },
-      channelSenders[0] ?? null,
-    );
-    // Fallback entre provedores do mesmo canal apenas em erro transitório
-    // (timeout/rede, 429, 5xx); erro de conteúdo falha sem tentar o próximo.
-    const attemptErrors: string[] = [];
-    for (let i = 1; !result.ok && isTransientError(result.error) && i < channelSenders.length; i++) {
-      attemptErrors.push(`${channelSenders[i - 1].providerId}: ${result.error}`);
-      result = await sendCampaignMessage(
-        {
-          channel: delivery.channel,
-          recipient: delivery.recipient,
-          subject: delivery.subject,
-          body: delivery.body,
-          html: delivery.html,
-          replyTo: emailSettings.reply_to,
-        },
-        channelSenders[i],
-      );
+    const sendInput = {
+      channel: delivery.channel,
+      recipient: delivery.recipient,
+      subject: delivery.subject,
+      body: delivery.body,
+      html: delivery.html,
+      replyTo: emailSettings.reply_to,
+    };
+
+    let result: Awaited<ReturnType<typeof sendCampaignMessage>> | null = null;
+    let senderAccount: PoolSender | null = null;
+
+    if (delivery.channel === "email" && emailPool.hasAccounts) {
+      // Distribuição simultânea proporcional à capacidade de cada conta.
+      // Reserva atômica por envio: quem bate cota/limite-hora sai da
+      // rotação; sem conta com folga, a entrega fica pendente (deferred)
+      // e o dispatch retoma quando a janela liberar — nunca falha nem
+      // vira "simulado" por falta de capacidade.
+      const tried = new Set<string>();
+      const attemptErrors: string[] = [];
+      while (true) {
+        const account = chooseEmailSender(poolSenders, poolBatchSent, tried);
+        if (!account) break;
+        const eventId = await reserveEmailSend({
+          companyId: campaign.companyId,
+          accountId: account.id,
+          providerId: account.providerId,
+          campaignDeliveryId: delivery.id,
+          kind: "campaign",
+        }).catch((err) => {
+          console.error("[campaigns] reserva do pool falhou:", err);
+          return null;
+        });
+        if (!eventId) {
+          // Outro lote consumiu a folga (ou a conta foi desativada agora).
+          tried.add(account.id);
+          continue;
+        }
+        const attempt = await sendCampaignMessage(sendInput, account);
+        await completeEmailSend(eventId, attempt.ok && !attempt.simulated, attempt.error).catch(
+          (err) => console.error("[campaigns] fechar reserva do pool falhou:", err),
+        );
+        senderAccount = account;
+        result = attempt;
+        if (attempt.ok) {
+          poolBatchSent.set(account.id, (poolBatchSent.get(account.id) ?? 0) + 1);
+          account.usedLastHour += 1;
+          account.usedInQuotaPeriod += 1;
+          break;
+        }
+        tried.add(account.id);
+        if (!isTransientError(attempt.error)) break;
+        attemptErrors.push(`${account.label}: ${attempt.error}`);
+        // Erro transitório: tenta outra conta do pool com folga.
+        result = null;
+      }
+      if (!result && attemptErrors.length > 0) {
+        // Todas as contas com folga falharam com erro transitório: é falha
+        // da entrega (retry manual/dispatch de falhas), não espera de cota.
+        result = {
+          ok: false,
+          provider: senderAccount?.providerId ?? "email-pool",
+          providerMessageId: null,
+          error: attemptErrors.join(" | ").slice(0, 500),
+        };
+      }
+      if (!result) {
+        deferred++;
+        continue;
+      }
+    } else {
+      const channelSenders = sendersByChannel.get(delivery.channel) ?? [];
+      result = await sendCampaignMessage(sendInput, channelSenders[0] ?? null);
+      // Fallback entre provedores do mesmo canal apenas em erro transitório
+      // (timeout/rede, 429, 5xx); erro de conteúdo falha sem tentar o próximo.
+      const attemptErrors: string[] = [];
+      for (let i = 1; !result.ok && isTransientError(result.error) && i < channelSenders.length; i++) {
+        attemptErrors.push(`${channelSenders[i - 1].providerId}: ${result.error}`);
+        result = await sendCampaignMessage(sendInput, channelSenders[i]);
+      }
+      if (!result.ok && attemptErrors.length > 0) {
+        result = { ...result, error: [...attemptErrors, `${result.provider}: ${result.error}`].join(" | ").slice(0, 500) };
+      }
     }
-    if (!result.ok && attemptErrors.length > 0) {
-      result = { ...result, error: [...attemptErrors, `${result.provider}: ${result.error}`].join(" | ").slice(0, 500) };
-    }
+
     const status = result.ok ? (result.simulated ? "simulated" : "sent") : "failed";
     await db
       .update(campaignDeliveries)
@@ -703,6 +793,8 @@ export async function processCampaignBatch(campaignId: string, limit = 200): Pro
         status,
         provider: result.provider,
         providerMessageId: result.providerMessageId,
+        senderAccountId: senderAccount?.id ?? null,
+        senderLabel: senderAccount?.label ?? null,
         error: result.error,
         attempts: delivery.attempts + 1,
         sentAt: result.ok ? new Date() : null,
@@ -734,7 +826,7 @@ export async function processCampaignBatch(campaignId: string, limit = 200): Pro
     }
   }
 
-  return { campaignId, processed, sent, simulated, failed, remaining, status: finalStatus };
+  return { campaignId, processed, sent, simulated, failed, deferred, remaining, status: finalStatus };
 }
 
 export async function sendCampaignNow(id: string, limit = 200): Promise<ProcessSummary> {

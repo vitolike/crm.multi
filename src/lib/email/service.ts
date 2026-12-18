@@ -3,11 +3,13 @@ import { db } from "@/db/client";
 import { campaigns, type Campaign, type CampaignChannel } from "@/db/schema";
 import { assertCompanyScope, authenticate, type AuthContext } from "@/lib/auth";
 import { campaignEmailSettings, getCampaign } from "@/lib/campaigns";
-import { sendCampaignMessage } from "@/lib/campaign-providers";
+import { isTransientError, sendCampaignMessage } from "@/lib/campaign-providers";
 import { getCurrentUser } from "@/lib/current-user";
 import { conflict, forbidden, unauthorized, unprocessable } from "@/lib/errors";
 import { resolveSenders } from "@/lib/integrations/connections";
 import { compileEmailHtml, compileEmailText } from "./compile";
+import { completeEmailSend, reserveEmailSend, resolveEmailPool } from "./sender-pool";
+import { chooseEmailSender } from "./sender-pool-domain";
 import { documentFromPlainText, emptyEmailDocument, type EmailDocument } from "./blocks";
 import type { UpdateCampaignEmailInput } from "./validators";
 
@@ -102,35 +104,83 @@ export async function sendCampaignTestEmail(
   const html = draft?.document ? compileEmailHtml(document, { title: subject }) : (tpl?.html ?? compileEmailHtml(document, { title: subject }));
   const text = compileEmailText(document) || tpl?.body || "";
 
+  const input = {
+    channel: "email" as const,
+    recipient: to,
+    subject: `[Teste] ${subject}`,
+    body: text,
+    html,
+    replyTo: settings.reply_to,
+  };
+  const withFrom = <T extends { config: Record<string, string> }>(sender: T): T =>
+    settings.from_email || settings.from_name
+      ? {
+          ...sender,
+          config: {
+            ...sender.config,
+            ...(settings.from_email ? { fromEmail: settings.from_email } : {}),
+            ...(settings.from_name ? { fromName: settings.from_name } : {}),
+          },
+        }
+      : sender;
+
+  // Com pool de e-mail cadastrado, o teste sai por uma conta do pool
+  // (respeitando cota/limite-hora e consumindo 1 da quantidade dela).
+  const pool = await resolveEmailPool(campaign.companyId).catch(() => ({
+    hasAccounts: false,
+    senders: [],
+  }));
+  if (pool.hasAccounts) {
+    const candidates = settings.provider
+      ? pool.senders.filter((s) => s.providerId === settings.provider)
+      : pool.senders;
+    const tried = new Set<string>();
+    while (true) {
+      const account = chooseEmailSender(candidates, new Map(), tried);
+      if (!account) {
+        return {
+          ok: false,
+          simulated: false,
+          provider: "email-pool",
+          providerMessageId: null,
+          error:
+            "Nenhuma conta do pool de e-mail está ativa e com folga (cota/limite por hora) para enviar o teste agora.",
+        };
+      }
+      const eventId = await reserveEmailSend({
+        companyId: campaign.companyId,
+        accountId: account.id,
+        providerId: account.providerId,
+        kind: "test",
+      }).catch(() => null);
+      if (!eventId) {
+        tried.add(account.id);
+        continue;
+      }
+      const result = await sendCampaignMessage(input, withFrom(account));
+      await completeEmailSend(eventId, result.ok && !result.simulated, result.error).catch(
+        () => undefined,
+      );
+      if (result.ok || !isTransientError(result.error)) {
+        return {
+          ok: result.ok,
+          simulated: Boolean(result.simulated),
+          provider: `${result.provider} (${account.label})`,
+          providerMessageId: result.providerMessageId,
+          error: result.error,
+        };
+      }
+      tried.add(account.id);
+    }
+  }
+
   const senders = await resolveSenders(campaign.companyId).catch(() => []);
   const emailSenders = senders.filter((s) => s.channel === "email");
   const ordered = settings.provider
     ? [...emailSenders.filter((s) => s.providerId === settings.provider), ...emailSenders.filter((s) => s.providerId !== settings.provider)]
     : emailSenders;
   const chosen = ordered[0] ?? null;
-  const sender =
-    chosen && (settings.from_email || settings.from_name)
-      ? {
-          ...chosen,
-          config: {
-            ...chosen.config,
-            ...(settings.from_email ? { fromEmail: settings.from_email } : {}),
-            ...(settings.from_name ? { fromName: settings.from_name } : {}),
-          },
-        }
-      : chosen;
-
-  const result = await sendCampaignMessage(
-    {
-      channel: "email",
-      recipient: to,
-      subject: `[Teste] ${subject}`,
-      body: text,
-      html,
-      replyTo: settings.reply_to,
-    },
-    sender,
-  );
+  const result = await sendCampaignMessage(input, chosen ? withFrom(chosen) : null);
   return {
     ok: result.ok,
     simulated: Boolean(result.simulated),
@@ -139,6 +189,7 @@ export async function sendCampaignTestEmail(
     error: result.error,
   };
 }
+
 
 /* -------------------------------------------------------------------- auth */
 

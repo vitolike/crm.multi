@@ -232,6 +232,41 @@ export const providerConnections = crmSchema.table(
   ],
 );
 
+/* ------------------------------------------------- pool de envio de e-mail */
+/** Conta de envio de e-mail do pool (migration 0016): várias contas do
+ *  mesmo serviço por empresa (ex.: vários SMTPs), cada uma com cota
+ *  (sendQuota/sendQuotaPeriod) e limite por hora. Separada de
+ *  providerConnections, que segue sendo uma conexão por provedor. */
+export const EMAIL_QUOTA_PERIODS = ["day", "month", "total"] as const;
+export type EmailQuotaPeriod = (typeof EMAIL_QUOTA_PERIODS)[number];
+
+export const emailSenderAccounts = crmSchema.table(
+  "email_sender_accounts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    providerId: text("provider_id").$type<"resend" | "amazon-ses" | "smtp">().notNull(),
+    label: text("label").notNull(),
+    status: text("status").$type<"connected" | "error" | "configuring">().notNull().default("configuring"),
+    config: jsonb("config").$type<Record<string, string>>().notNull().default(sql`'{}'::jsonb`),
+    sendingEnabled: boolean("sending_enabled").notNull().default(true),
+    sendQuota: integer("send_quota"),
+    sendQuotaPeriod: text("send_quota_period").$type<EmailQuotaPeriod>().notNull().default("day"),
+    hourlyLimit: integer("hourly_limit"),
+    priority: integer("priority").notNull().default(100),
+    lastError: text("last_error"),
+    lastValidatedAt: timestamp("last_validated_at", { withTimezone: true }),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_email_sender_accounts_company").on(t.companyId, t.sendingEnabled, t.status),
+  ],
+);
+
 /* ---------------------------------------------------------------- campanhas */
 
 export const CAMPAIGN_CHANNELS = ["whatsapp", "email", "sms", "telegram", "voice"] as const;
@@ -324,6 +359,11 @@ export const campaignDeliveries = crmSchema.table(
     html: text("html"),
     status: text("status").$type<DeliveryStatus>().notNull().default("pending"),
     provider: text("provider"),
+    // Conta do pool de e-mail que enviou (migration 0016); label é snapshot.
+    senderAccountId: uuid("sender_account_id").references(() => emailSenderAccounts.id, {
+      onDelete: "set null",
+    }),
+    senderLabel: text("sender_label"),
     providerMessageId: text("provider_message_id"),
     error: text("error"),
     attempts: integer("attempts").notNull().default(0),
@@ -336,6 +376,34 @@ export const campaignDeliveries = crmSchema.table(
     index("idx_campaign_deliveries_campaign_status").on(t.campaignId, t.status),
     index("idx_campaign_deliveries_campaign_channel").on(t.campaignId, t.channel),
     index("idx_campaign_deliveries_lead_id").on(t.leadId),
+  ],
+);
+
+/** Livro de uso do pool: reserva ('reserved') antes do envio, fecha
+ *  'sent'/'failed'. Base da contagem de cota e limite por hora. */
+export const emailSendEvents = crmSchema.table(
+  "email_send_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    senderAccountId: uuid("sender_account_id")
+      .notNull()
+      .references(() => emailSenderAccounts.id, { onDelete: "cascade" }),
+    providerId: text("provider_id").notNull(),
+    campaignDeliveryId: uuid("campaign_delivery_id").references(() => campaignDeliveries.id, {
+      onDelete: "set null",
+    }),
+    kind: text("kind").$type<"campaign" | "test">().notNull().default("campaign"),
+    status: text("status").$type<"reserved" | "sent" | "failed">().notNull().default("reserved"),
+    error: text("error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("idx_email_send_events_account_created").on(t.senderAccountId, t.createdAt),
+    index("idx_email_send_events_company_created").on(t.companyId, t.createdAt),
   ],
 );
 
@@ -640,6 +708,8 @@ export type Campaign = typeof campaigns.$inferSelect;
 export type NewCampaign = typeof campaigns.$inferInsert;
 export type CampaignDelivery = typeof campaignDeliveries.$inferSelect;
 export type ProviderConnectionRow = typeof providerConnections.$inferSelect;
+export type EmailSenderAccountRow = typeof emailSenderAccounts.$inferSelect;
+export type EmailSendEventRow = typeof emailSendEvents.$inferSelect;
 export type LeadFieldRow = typeof leadFields.$inferSelect;
 export type NewLeadField = typeof leadFields.$inferInsert;
 export type LeadFieldAuditRow = typeof leadFieldAudit.$inferSelect;
@@ -1455,7 +1525,7 @@ export const cxAlertRules = crmSchema.table("cx_alert_rules", {
 const money = (name: string) => numeric(name, { precision: 18, scale: 4 });
 type Json = Record<string, unknown>;
 
-export const IG_CHANNELS = ["email", "sms", "whatsapp", "telegram", "push", "popup", "viber", "ivr"] as const;
+export const IG_CHANNELS = ["email", "sms", "whatsapp", "telegram", "push", "popup", "inbox", "viber", "ivr"] as const;
 export type IgChannel = (typeof IG_CHANNELS)[number];
 
 export const igPlayers = crmSchema.table(
@@ -1481,6 +1551,11 @@ export const igPlayers = crmSchema.table(
     ltvPrediction: money("ltv_prediction"),
     anomalyScore: doublePrecision("anomaly_score"),
     nextBestAction: text("next_best_action"),
+    // migration 0017 — spec v2 (Automação de CRM & Gamificação)
+    selfExcluded: boolean("self_excluded").notNull().default(false),
+    rfmScore: text("rfm_score").notNull().default(""),
+    rfmCluster: text("rfm_cluster").notNull().default(""),
+    anonymizedAt: timestamp("anonymized_at", { withTimezone: true }),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
     firstDepositAt: timestamp("first_deposit_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -2065,11 +2140,82 @@ export const igPlayerScores = crmSchema.table(
   (t) => [index("idx_ig_scores_player_model").on(t.playerId, t.modelKey, desc(t.createdAt))],
 );
 
+/* ------------------------------------------------- spec v2: inbox/interações/import (0017) */
+
+export const igInboxMessages = crmSchema.table(
+  "ig_inbox_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    playerId: uuid("player_id").notNull().references(() => igPlayers.id, { onDelete: "cascade" }),
+    messageId: uuid("message_id").references(() => igMessages.id, { onDelete: "set null" }),
+    channel: text("channel").$type<"inbox" | "popup">().notNull().default("inbox"),
+    title: text("title").notNull().default(""),
+    body: text("body").notNull().default(""),
+    ctaUrl: text("cta_url").notNull().default(""),
+    ctaLabel: text("cta_label").notNull().default(""),
+    isRead: boolean("is_read").notNull().default(false),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    isDismissed: boolean("is_dismissed").notNull().default(false),
+    dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    meta: jsonb("meta").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_ig_inbox_player_created").on(t.playerId, desc(t.createdAt)),
+    index("idx_ig_inbox_company_created").on(t.companyId, desc(t.createdAt)),
+  ],
+);
+
+export const igMessageEvents = crmSchema.table(
+  "ig_message_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    messageId: uuid("message_id").notNull().references(() => igMessages.id, { onDelete: "cascade" }),
+    playerId: uuid("player_id").notNull().references(() => igPlayers.id, { onDelete: "cascade" }),
+    action: text("action").$type<"opened" | "clicked" | "delivered" | "read" | "dismissed" | "converted">().notNull(),
+    amount: money("amount"),
+    meta: jsonb("meta").$type<Json>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_ig_message_events_message").on(t.messageId, desc(t.createdAt)),
+    index("idx_ig_message_events_player").on(t.playerId, desc(t.createdAt)),
+    index("idx_ig_message_events_company_action").on(t.companyId, t.action, desc(t.createdAt)),
+  ],
+);
+
+export const igSegmentImports = crmSchema.table(
+  "ig_segment_imports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    segmentId: uuid("segment_id").references(() => igSegments.id, { onDelete: "set null" }),
+    status: text("status").$type<"queued" | "processing" | "completed" | "failed" | "expired">().notNull().default("queued"),
+    totalRows: integer("total_rows").notNull().default(0),
+    importedRows: integer("imported_rows").notNull().default(0),
+    failedRows: integer("failed_rows").notNull().default(0),
+    rows: jsonb("rows").$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    errors: jsonb("errors").$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_ig_segment_imports_company").on(t.companyId, desc(t.createdAt))],
+);
+
 export type IgPlayerRow = typeof igPlayers.$inferSelect;
 export type IgEventRow = typeof igEvents.$inferSelect;
 export type IgJourneyRow = typeof igJourneys.$inferSelect;
 export type IgBonusRow = typeof igBonuses.$inferSelect;
 export type IgJackpotRow = typeof igJackpots.$inferSelect;
+export type IgInboxRow = typeof igInboxMessages.$inferSelect;
+export type IgMessageEventRow = typeof igMessageEvents.$inferSelect;
+export type IgSegmentImportRow = typeof igSegmentImports.$inferSelect;
 
 export type CxTicketRow = typeof cxTickets.$inferSelect;
 export type CxArticleRow = typeof cxArticles.$inferSelect;
