@@ -470,6 +470,42 @@ IG_SMOKE_BASE=http://localhost:3107 npm run smoke:igaming   # 30 blocos de check
 npm test                                  # + 19 testes de domínio (RFM, timeout, blueprints, A/B, CSV, tracking)
 ```
 
+## Listas — Top de movimentação dos leads
+
+Módulo **Listas** (`/listas`, grupo Operação na sidebar; migration **`0018_lead_lists.sql`**): ranking dos
+leads com **mais movimentação** — depósitos, jogadas, valores e última atividade — calculado **na hora**
+sobre os campos importados no `metadata` dos leads (`mov_qtd_depositos`, `mov_qtd_jogadas`,
+`mov_total_deposito_brl`, `mov_total_apostado_brl`, `mov_ultima/primeira_jogada_em`,
+`mov_ultimo/primeiro_deposito_em`, `faixa`, `mov_classificacao`; ~207k leads na base atual).
+
+**Métricas** (`GET /api/v1/lists/metrics`): `score_geral` (composto em escala log: depósitos ×2 +
+jogadas + depositado ×2 + apostado), `depositos_qtd`, `depositos_total_brl`, `jogadas_qtd`,
+`apostado_total_brl`, `ultima_jogada` e `ultimo_deposito` (recência, com janela em dias). Totais são
+acumulado vitalício do snapshot importado; a janela (`window_days`) vale só para recência.
+
+**Tela**: seletor de métrica/janela/etapa/busca, tabela ranqueada (top 3 destacados) com colunas de
+movimentação, **listas salvas** (salva a visão atual — métrica+janela+filtros — reutilizável e
+excluível) e **export CSV** do ranking carregado. Paginação por offset ("Carregar mais"; sem COUNT
+total — a base é grande).
+
+**API** (auth API Key **ou** sessão; tenant = `company_id`):
+
+| Método | Rota | Descrição |
+|---|---|---|
+| GET | `/api/v1/lists/metrics` | Catálogo de métricas (global; não exige empresa) |
+| GET | `/api/v1/lists/top-active?company_id=&metric=&window_days=&niche_id=&status=&faixa=&q=&limit=&offset=` | Ranking (limit máx 200; `has_more`) |
+| GET/POST | `/api/v1/lists` | Lista salvas / salva nova (`name`, `metric`, `window_days`, `filters`) |
+| GET/PATCH/DELETE | `/api/v1/lists/:id` | Detalhe+membros / edita / remove |
+
+**Performance**: sem índices o top-N varre a tabela (2M+ linhas: ~3–6s no banco remoto). A migration
+0018 traz o **runbook** de índices de expressão (`CREATE INDEX CONCURRENTLY` sobre
+`(metadata->>'mov_*')`, parciais) para deixar o ranking instantâneo — rode manualmente quando fizer
+sentido (CONCURRENTLY não pode ir em migration transacional).
+
+**Testes**: `src/lib/__tests__/lists.test.ts` (catálogo, score composto, validação de params) e
+integração opt-in `LISTS_DB_TEST=1 npx vitest run src/lib/__tests__/lists-db.integration.test.ts`
+(ordenação por métrica, busca, CRUD de listas contra o banco real).
+
 ## Auditoria & logs
 Módulo transversal (`src/lib/audit/`, migration `0012`): trilha de auditoria imutável com hash-chain anti-adulteração (`audit_events`), logs estruturados da aplicação (`app_logs`), detecção de anomalias, exportação CSV/JSON e retenção configurável por empresa (`audit_settings`). Tela em **/admin/audit** (Sistema → Auditoria & logs, somente admin) e API em `/api/admin/audit/*` (eventos, logs, stats, verify, export, settings, purge). Detalhes em [docs/audit-logs.md](docs/audit-logs.md).
 

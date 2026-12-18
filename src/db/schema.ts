@@ -2320,3 +2320,28 @@ export type AuditEventRow = typeof auditEvents.$inferSelect;
 export type NewAuditEvent = typeof auditEvents.$inferInsert;
 export type AppLogRow = typeof appLogs.$inferSelect;
 export type AuditSettingsRow = typeof auditSettings.$inferSelect;
+
+/* ===================================================================== */
+/* Listas — top de movimentação dos leads (migration 0018). Os membros    */
+/* são calculados na hora sobre leads.metadata (mov_*); lead_lists guarda */
+/* apenas as definições das listas salvas.                                 */
+/* ===================================================================== */
+
+export const leadLists = crmSchema.table(
+  "lead_lists",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").references(() => companies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    metric: text("metric").notNull().default("score_geral"),
+    windowDays: integer("window_days"),
+    filters: jsonb("filters").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_lead_lists_company").on(t.companyId, desc(t.createdAt))],
+);
+
+export type LeadListRow = typeof leadLists.$inferSelect;
