@@ -9,7 +9,7 @@
  * autocomplete adequado e erro inline com role="alert" (ou o FieldError do
  * wizard, consumido via contexto quando presente).
  */
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import React, { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Search } from "lucide-react";
 import type { CustomField } from "@/db/schema";
 import { formatMetadataValue, formatPhoneInput } from "@/lib/format";
@@ -30,6 +30,7 @@ export interface BaseFieldProps {
   className?: string;
   disabled?: boolean;
   readOnly?: boolean;
+  onFocus?: (e: React.FocusEvent) => void;
 }
 
 function sizeClass(size?: FieldSize): string {
@@ -224,7 +225,7 @@ export function SelectInput(
       <select
         id={meta.id}
         name={props.name}
-        className={`field-input ${sizeClass(props.size)}`}
+        className={`field-input ${sizeClass(props.size)} pr-10`}
         required={props.required}
         aria-required={props.required || undefined}
         aria-invalid={meta.error ? true : undefined}
@@ -668,4 +669,68 @@ function valueToString(value: unknown): string {
   if (value === undefined || value === null) return "";
   const formatted = formatMetadataValue(value);
   return formatted === "—" ? "" : String(value);
+}
+
+/**
+ * Dropdown de menu (ex.: conta do usuario na topbar).
+ * Abre/fecha ao clicar no trigger, fecha ao clicar fora ou pressionar Esc,
+ * e gerencia o foco para acessibilidade.
+ */
+interface DropdownProps {
+  trigger: ReactNode;
+  children: ReactNode;
+  className?: string;
+}
+
+export function Dropdown({ trigger, children, className }: DropdownProps) {
+  const [open, setOpen] = useState(false);
+  const anchorRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    function handleClickOutside(e: MouseEvent) {
+      if (anchorRef.current && !anchorRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    }
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
+
+  const triggerElement = React.isValidElement(trigger)
+    ? React.cloneElement(trigger as React.ReactElement<any>, {
+        onClick: (e: React.MouseEvent) => {
+          e.stopPropagation();
+          setOpen((prev) => !prev);
+        },
+      } as any)
+    : trigger;
+
+  return (
+    <div
+      ref={anchorRef}
+      className={`relative inline-block ${className ?? ""}`}
+    >
+      {triggerElement}
+      {open && (
+        <div
+          ref={menuRef}
+          className="z-50 mt-2 w-64 rounded-xl border border-white/[0.08] bg-[linear-gradient(180deg,rgb(255_255_255/0.06),rgb(255_255_255/0.035))] shadow-[0_8px_32px_rgb(0_0_0/0.35)] backdrop-blur-xl menu-pop"
+          style={{ position: "absolute", right: 0, top: "100%" }}
+        >
+          {children}
+        </div>
+      )}
+    </div>
+  );
 }

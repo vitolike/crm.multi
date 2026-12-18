@@ -5,7 +5,6 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   Building2,
-  ChevronDown,
   ChevronLeft,
   Layers,
   LogOut,
@@ -18,6 +17,7 @@ import {
 import { logoutAction } from "@/app/auth-actions";
 import { ROLE_LABELS } from "@/lib/roles";
 import { COMPANY_COOKIE, NICHE_COOKIE } from "@/lib/scope-cookies";
+import { SelectInput, Dropdown } from "@/components/form-fields";
 
 interface TopbarUser {
   name: string;
@@ -38,10 +38,6 @@ interface TopbarProps {
 function initials(name: string): string {
   const parts = name.trim().split(/\s+/);
   return ((parts[0]?.[0] ?? "?") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
-}
-
-function closeDetails(event: React.MouseEvent<HTMLElement>) {
-  event.currentTarget.closest("details")?.removeAttribute("open");
 }
 
 /* Título da seção atual na topbar (mesmo padrão voltar + título do template). */
@@ -81,9 +77,6 @@ function setCookie(name: string, value: string) {
     document.cookie = `${name}=; path=/; max-age=0`;
   }
 }
-
-const segmentSelect =
-  "max-w-36 cursor-pointer appearance-none bg-transparent pr-1 text-xs font-medium text-zinc-100 outline-none [&>option]:text-zinc-900";
 
 export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarProps) {
   const router = useRouter();
@@ -153,43 +146,37 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
             ) : (
               <label className="flex items-center gap-1.5 pl-2 text-zinc-400">
                 <Building2 className="h-3.5 w-3.5 shrink-0 text-[#64b5ff]" aria-hidden />
-                <select
-                  className={segmentSelect}
+                <SelectInput
+                  id="topbar-company"
+                  name="company_id"
+                  label="Empresa ativa"
+                  options={companies.map((c) => ({ value: c.id, label: c.name }))}
                   value={companyId ?? ""}
+                  placeholderOption="Todas"
                   onChange={(e) => {
                     setCookie(COMPANY_COOKIE, e.target.value);
                     router.refresh();
                   }}
-                  aria-label="Empresa ativa"
-                >
-                  <option value="">Todas</option>
-                  {companies.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+                  className="max-w-[140px]"
+                />
               </label>
             )}
             <span className="h-4 w-px bg-white/10" aria-hidden />
             <label className="flex items-center gap-1.5 pr-2 pl-1 text-zinc-400">
               <Layers className="h-3.5 w-3.5 shrink-0 text-[#64b5ff]" aria-hidden />
-              <select
-                className={segmentSelect}
+              <SelectInput
+                id="topbar-niche"
+                name="niche_id"
+                label="Nicho ativo"
+                options={niches.map((n) => ({ value: n.id, label: n.name }))}
                 value={nicheId ?? ""}
+                placeholderOption="Todos"
                 onChange={(e) => {
                   setCookie(NICHE_COOKIE, e.target.value);
                   router.refresh();
                 }}
-                aria-label="Nicho ativo"
-              >
-                <option value="">Todos</option>
-                {niches.map((n) => (
-                  <option key={n.id} value={n.id}>
-                    {n.name}
-                  </option>
-                ))}
-              </select>
+                className="max-w-[140px]"
+              />
             </label>
         </div>
 
@@ -216,52 +203,52 @@ export function Topbar({ companies, niches, companyId, nicheId, user }: TopbarPr
         )}
 
         {user && (
-          <details className="relative">
-            <summary
-              className="flex h-9 cursor-pointer list-none items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.06] pr-2.5 pl-1 backdrop-blur transition hover:bg-white/[0.10] [&::-webkit-details-marker]:hidden"
-              aria-label={`Conta de ${user.name}`}
+          <Dropdown
+            trigger={
+              <button
+                type="button"
+                className="flex h-9 cursor-pointer items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.06] pr-2.5 pl-1 backdrop-blur transition hover:bg-white/[0.10]"
+                aria-label={`Conta de ${user.name}`}
+              >
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-[#0a84ff] to-[#5e5ce6] text-[11px] font-bold text-white">
+                  {initials(user.name)}
+                </span>
+                <span className="hidden max-w-32 truncate text-sm font-medium md:block">{user.name}</span>
+              </button>
+            }
+            className="ml-2"
+          >
+            <div className="border-b border-white/[0.07] px-3 py-2.5">
+              <p className="truncate text-sm font-semibold text-zinc-50">{user.name}</p>
+              <p className="truncate text-xs text-zinc-400">{user.email}</p>
+              <p className="mt-1 text-xs font-medium text-blue-300">
+                {ROLE_LABELS[user.role]}
+                {user.companyName ? ` · ${user.companyName}` : ""}
+              </p>
+            </div>
+            <Link
+              href="/profile"
+              className="mt-1 flex min-h-11 items-center gap-2.5 rounded-lg px-3 text-sm text-zinc-200 transition hover:bg-white/[0.07]"
             >
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-[#0a84ff] to-[#5e5ce6] text-[11px] font-bold text-white">
-                {initials(user.name)}
-              </span>
-              <span className="hidden max-w-32 truncate text-sm font-medium md:block">{user.name}</span>
-              <ChevronDown className="h-4 w-4 text-zinc-400" aria-hidden />
-            </summary>
-            <div className="card-panel menu-pop absolute top-full right-0 z-50 mt-2 w-64 p-2 shadow-2xl shadow-black/50">
-              <div className="border-b border-white/[0.07] px-3 py-2.5">
-                <p className="truncate text-sm font-semibold text-zinc-50">{user.name}</p>
-                <p className="truncate text-xs text-zinc-400">{user.email}</p>
-                <p className="mt-1 text-xs font-medium text-blue-300">
-                  {ROLE_LABELS[user.role]}
-                  {user.companyName ? ` · ${user.companyName}` : ""}
-                </p>
-              </div>
+              <UserRound className="h-4 w-4 text-blue-300" aria-hidden /> Meu perfil
+            </Link>
+            {user.role === "admin" && (
               <Link
-                href="/profile"
-                onClick={closeDetails}
+                href="/settings/users"
                 className="mt-1 flex min-h-11 items-center gap-2.5 rounded-lg px-3 text-sm text-zinc-200 transition hover:bg-white/[0.07]"
               >
-                <UserRound className="h-4 w-4 text-blue-300" aria-hidden /> Meu perfil
+                <UserCog className="h-4 w-4 text-blue-300" aria-hidden /> Usuários
               </Link>
-              {user.role === "admin" && (
-                <Link
-                  href="/settings/users"
-                  onClick={closeDetails}
-                  className="flex min-h-11 items-center gap-2.5 rounded-lg px-3 text-sm text-zinc-200 transition hover:bg-white/[0.07]"
-                >
-                  <UserCog className="h-4 w-4 text-blue-300" aria-hidden /> Usuários
-                </Link>
-              )}
-              <form action={logoutAction}>
-                <button
-                  type="submit"
-                  className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm font-medium text-red-300 hover:bg-red-400/10"
-                >
-                  <LogOut className="h-4 w-4" aria-hidden /> Sair
-                </button>
-              </form>
-            </div>
-          </details>
+            )}
+            <form action={logoutAction}>
+              <button
+                type="submit"
+                className="mt-1 flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm font-medium text-red-300 hover:bg-red-400/10"
+              >
+                <LogOut className="h-4 w-4" aria-hidden /> Sair
+              </button>
+            </form>
+          </Dropdown>
         )}
       </div>
     </header>
