@@ -1,117 +1,24 @@
 "use client";
 
+/**
+ * Sidebar do CRM Multi (telas >= lg; no mobile a navegação é a MobileTabBar).
+ *
+ * Menos poluição, mais controle:
+ *  - dois modos: rail de ícones (colapsado, padrão) e expandido (w-60);
+ *  - grupos em acordeão: por padrão só o grupo da página atual fica aberto;
+ *    a preferência por grupo é persistida (crm-sidebar-groups);
+ *  - atalho ⌘B / Ctrl+B recolhe/expande (prefere não interferir em inputs);
+ *  - foco visível em todos os controles (WCAG 2.1 AA).
+ */
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
-import {
-  AppWindow,
-  BarChart3,
-  BookOpen,
-  Bot,
-  BrainCircuit,
-  Building2,
-  Code2,
-  Gamepad2,
-  Database,
-  Inbox,
-  LayoutDashboard,
-  ListOrdered,
-  Megaphone,
-  MessagesSquare,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Plug2,
-  RadioTower,
-  ScrollText,
-  Search,
-  Send,
-  SlidersHorizontal,
-  Spade,
-  SquareKanban,
-  Tags,
-  Target,
-  Ticket,
-  TrendingUp,
-  Trophy,
-  Upload,
-  UserCog,
-  Users,
-  Workflow,
-  Zap,
-} from "lucide-react";
-
-interface NavItem {
-  href: string;
-  label: string;
-  icon: typeof LayoutDashboard;
-  adminOnly?: boolean;
-  operatorOnly?: boolean;
-}
-
-const groups: { label: string; items: NavItem[] }[] = [
-  {
-    label: "Operação",
-    items: [
-      { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-      { href: "/leads", label: "Leads", icon: Users },
-      { href: "/listas", label: "Listas", icon: Trophy },
-      { href: "/pipeline", label: "Pipeline", icon: SquareKanban },
-      { href: "/campaigns", label: "Campanhas", icon: Megaphone },
-      { href: "/import", label: "Importar", icon: Upload, operatorOnly: true },
-    ],
-  },
-  {
-    label: "Chat & Automação",
-    items: [
-      { href: "/chat", label: "Visão geral", icon: MessagesSquare },
-      { href: "/chat/flows", label: "Fluxos", icon: Workflow },
-      { href: "/chat/inbox", label: "Inbox", icon: Inbox },
-      { href: "/chat/broadcasts", label: "Transmissões", icon: Send },
-      { href: "/chat/growth", label: "Gatilhos", icon: Zap },
-      { href: "/chat/knowledge", label: "IA & Conhecimento", icon: BrainCircuit },
-      { href: "/chat/channels", label: "Canais", icon: RadioTower },
-      { href: "/chat/sequences", label: "Sequências", icon: ListOrdered },
-      { href: "/chat/tags", label: "Tags & Automações", icon: Tags },
-      { href: "/chat/analytics", label: "Chat Analytics", icon: BarChart3 },
-    ],
-  },
-  {
-    label: "Atendimento & CX",
-    items: [
-      { href: "/support", label: "Atendimento", icon: Ticket },
-      { href: "/knowledge", label: "Conhecimento", icon: BookOpen },
-      { href: "/automation", label: "Automação", icon: Workflow },
-      { href: "/insights", label: "Insights CX", icon: TrendingUp },
-      { href: "/chat/knowledge", label: "Bot & IA (chat)", icon: Bot },
-    ],
-  },
-  {
-    label: "iGaming",
-    items: [
-      { href: "/igaming", label: "Engajamento & Retenção", icon: Gamepad2 },
-    ],
-  },
-  {
-    label: "Configuração",
-    items: [
-      { href: "/niches", label: "Nichos", icon: Target },
-      { href: "/companies", label: "Empresas", icon: Building2 },
-      { href: "/settings/lead-fields", label: "Campos do lead", icon: SlidersHorizontal, adminOnly: true },
-    ],
-  },
-  {
-    label: "Sistema",
-    items: [
-      { href: "/integrations", label: "Integrações", icon: Plug2 },
-      { href: "/developers", label: "API para desenvolvedores", icon: Code2 },
-      { href: "/admin/apps", label: "Aplicações", icon: AppWindow, adminOnly: true },
-      { href: "/admin/audit", label: "Auditoria & logs", icon: ScrollText, adminOnly: true },
-      { href: "/settings/users", label: "Usuários", icon: UserCog, adminOnly: true },
-    ],
-  },
-];
+import { useCallback, useEffect, useState } from "react";
+import { Database, PanelLeftClose, PanelLeftOpen, Search, Spade } from "lucide-react";
+import { NavGroup } from "./sidebar-group";
+import { groupIdOfPath, isActiveHref, NAV_GROUPS } from "./sidebar-nav";
 
 const STORAGE_KEY = "crm-sidebar-collapsed";
+const GROUPS_KEY = "crm-sidebar-groups";
 
 /** Foca a busca global da topbar (mesmo atalho ⌘K exibido no template). */
 function focusGlobalSearch() {
@@ -123,16 +30,37 @@ export function Sidebar({ isAdmin = false, canImport = false }: { isAdmin?: bool
   const pathname = usePathname();
   // Começa colapsado por padrão; a preferência salva no localStorage prevalece.
   const [collapsed, setCollapsed] = useState(true);
+  // Grupos abertos do acordeão (só no modo expandido). Vazio = padrão:
+  // apenas o grupo da página atual (aberto pelo efeito abaixo).
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     try {
       setCollapsed(window.localStorage.getItem(STORAGE_KEY) === "1");
+      const raw = window.localStorage.getItem(GROUPS_KEY);
+      if (raw) setOpenGroups(JSON.parse(raw) as Record<string, boolean>);
     } catch {
-      /* localStorage indisponível: mantém expandida */
+      /* localStorage indisponível: mantém padrões */
     }
   }, []);
 
-  const toggle = () => {
+  // Auto-abre o grupo da página atual ao navegar (contexto sempre visível).
+  useEffect(() => {
+    const gid = groupIdOfPath(pathname);
+    if (!gid) return;
+    setOpenGroups((prev) => {
+      if (prev[gid]) return prev;
+      const next = { ...prev, [gid]: true };
+      try {
+        window.localStorage.setItem(GROUPS_KEY, JSON.stringify(next));
+      } catch {
+        /* ignora */
+      }
+      return next;
+    });
+  }, [pathname]);
+
+  const toggle = useCallback(() => {
     setCollapsed((prev) => {
       const next = !prev;
       try {
@@ -142,14 +70,34 @@ export function Sidebar({ isAdmin = false, canImport = false }: { isAdmin?: bool
       }
       return next;
     });
-  };
+  }, []);
 
-  const isActive = (href: string) =>
-    href === "/leads"
-      ? pathname.startsWith("/leads")
-      : href === "/chat"
-        ? pathname === "/chat"
-        : pathname === href || pathname.startsWith(`${href}/`);
+  // ⌘B / Ctrl+B recolhe/expande (não interfere dentro de campos de texto).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "b") return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      e.preventDefault();
+      toggle();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [toggle]);
+
+  const toggleGroup = useCallback((id: string) => {
+    setOpenGroups((prev) => {
+      const next = { ...prev, [id]: !prev[id] };
+      try {
+        window.localStorage.setItem(GROUPS_KEY, JSON.stringify(next));
+      } catch {
+        /* ignora */
+      }
+      return next;
+    });
+  }, []);
+
+  const isActive = useCallback((href: string) => isActiveHref(pathname, href), [pathname]);
 
   return (
     <aside
@@ -163,7 +111,7 @@ export function Sidebar({ isAdmin = false, canImport = false }: { isAdmin?: bool
           href="/dashboard"
           title={collapsed ? "CRM Multi" : undefined}
           aria-label="CRM Multi — ir para o Dashboard"
-          className={`flex items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.05] transition hover:bg-white/[0.08] ${
+          className={`flex items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.05] transition hover:bg-white/[0.08] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0a84ff]/70 ${
             collapsed ? "justify-center px-2 py-2" : "px-2.5 py-2"
           }`}
         >
@@ -187,7 +135,7 @@ export function Sidebar({ isAdmin = false, canImport = false }: { isAdmin?: bool
             onClick={focusGlobalSearch}
             title="Buscar lead (⌘K)"
             aria-label="Buscar lead"
-            className="grid h-9 w-full place-items-center rounded-[10px] border border-white/[0.07] bg-white/[0.04] text-zinc-500 transition hover:bg-white/[0.08] hover:text-zinc-200"
+            className="grid h-9 w-full place-items-center rounded-[10px] border border-white/[0.07] bg-white/[0.04] text-zinc-500 transition hover:bg-white/[0.08] hover:text-zinc-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0a84ff]/70"
           >
             <Search className="h-4 w-4" aria-hidden />
           </button>
@@ -195,7 +143,7 @@ export function Sidebar({ isAdmin = false, canImport = false }: { isAdmin?: bool
           <button
             type="button"
             onClick={focusGlobalSearch}
-            className="flex h-9 w-full items-center gap-2 rounded-[10px] border border-white/[0.07] bg-white/[0.04] px-2.5 text-[13px] text-zinc-500 transition hover:bg-white/[0.08] hover:text-zinc-300"
+            className="flex h-9 w-full items-center gap-2 rounded-[10px] border border-white/[0.07] bg-white/[0.04] px-2.5 text-[13px] text-zinc-500 transition hover:bg-white/[0.08] hover:text-zinc-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0a84ff]/70"
           >
             <Search className="h-4 w-4 shrink-0" aria-hidden />
             <span className="truncate">Buscar lead…</span>
@@ -207,48 +155,18 @@ export function Sidebar({ isAdmin = false, canImport = false }: { isAdmin?: bool
       </div>
 
       <nav className="scroll-thin flex-1 overflow-y-auto px-3 pb-3" aria-label="Navegação principal">
-        {groups.map((group) => {
-          const visible = group.items.filter(
-            (item) => (!item.adminOnly || isAdmin) && (!item.operatorOnly || canImport),
-          );
-          if (visible.length === 0) return null;
-          return (
-            <div key={group.label}>
-              {collapsed ? (
-                <div className="mx-2 pt-5 pb-1.5" aria-hidden>
-                  <div className="h-px bg-white/[0.07]" />
-                </div>
-              ) : (
-                <p className="nav-section-label">{group.label}</p>
-              )}
-              <div className="space-y-0.5">
-                {visible.map(({ href, label, icon: Icon }) => {
-                  const active = isActive(href);
-                  return (
-                    <Link
-                      key={href}
-                      href={href}
-                      title={collapsed ? label : undefined}
-                      aria-label={collapsed ? label : undefined}
-                      aria-current={active ? "page" : undefined}
-                      className={`link-nav group ${active ? "link-nav-active" : ""} ${
-                        collapsed ? "justify-center !px-0" : ""
-                      }`}
-                    >
-                      <Icon
-                        className={`h-[17px] w-[17px] shrink-0 ${
-                          active ? "text-[#64b5ff]" : "text-zinc-500 group-hover:text-zinc-300"
-                        }`}
-                        aria-hidden
-                      />
-                      {!collapsed && <span className="truncate">{label}</span>}
-                    </Link>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })}
+        {NAV_GROUPS.map((group) => (
+          <NavGroup
+            key={group.id}
+            group={group}
+            collapsed={collapsed}
+            open={Boolean(openGroups[group.id])}
+            onToggle={() => toggleGroup(group.id)}
+            isAdmin={isAdmin}
+            canImport={canImport}
+            isActive={isActive}
+          />
+        ))}
       </nav>
 
       <div
@@ -260,16 +178,18 @@ export function Sidebar({ isAdmin = false, canImport = false }: { isAdmin?: bool
           <>
             <Database className="h-3 w-3" aria-hidden />
             <span className="font-mono">crm_multi</span>
-            <span className="ml-auto h-1.5 w-1.5 rounded-full bg-[#0a84ff]" aria-hidden />
+            <kbd className="ml-auto rounded-md border border-white/10 bg-white/[0.06] px-1.5 py-0.5 text-[9px] font-medium text-zinc-500">
+              ⌘B
+            </kbd>
           </>
         )}
         <button
           type="button"
           onClick={toggle}
           aria-expanded={!collapsed}
-          aria-label={collapsed ? "Expandir sidebar" : "Recolher sidebar"}
-          title={collapsed ? "Expandir sidebar" : "Recolher sidebar"}
-          className={`grid h-8 w-8 place-items-center rounded-lg text-zinc-500 transition hover:bg-white/[0.08] hover:text-zinc-100 active:scale-95 ${
+          aria-label={collapsed ? "Expandir sidebar (⌘B)" : "Recolher sidebar (⌘B)"}
+          title={collapsed ? "Expandir sidebar (⌘B)" : "Recolher sidebar (⌘B)"}
+          className={`grid h-8 w-8 place-items-center rounded-lg text-zinc-500 transition hover:bg-white/[0.08] hover:text-zinc-100 active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0a84ff]/70 ${
             collapsed ? "" : "ml-1"
           }`}
         >
