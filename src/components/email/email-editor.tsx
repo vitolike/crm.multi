@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlignCenter,
   AlignLeft,
@@ -27,13 +27,24 @@ export interface EmailEditorProviderOption {
 }
 
 export interface EmailEditorProps {
-  campaignId: string;
+  /** Obrigatório quando usado em edição (salva via API). Opcional em modo rascunho (salva via onSave). */
+  campaignId?: string;
   campaignName: string;
   initialDocument: EmailDocument;
   initialSubject: string;
   initialPreheader: string;
   initialSettings: { provider?: string | null; from_email?: string | null; from_name?: string | null; reply_to?: string | null };
   providers: EmailEditorProviderOption[];
+  /** Modo rascunho (criação de campanha): chamado com os dados finais em vez de chamar a API. */
+  onSaveDraft?: (data: {
+    document: EmailDocument;
+    subject: string;
+    preheader: string | null;
+    provider: string | null;
+    from_email: string | undefined;
+    from_name: string | undefined;
+    reply_to: string | undefined;
+  }) => void | Promise<void>;
 }
 
 const PALETTE: EmailBlockType[] = ["heading", "text", "image", "button", "divider", "spacer"];
@@ -72,6 +83,36 @@ export function EmailEditor(props: EmailEditorProps) {
   const [testState, setTestState] = useState<{ kind: "idle" | "sending" | "done" | "error"; message?: string }>({ kind: "idle" });
   const [uploadState, setUploadState] = useState<{ blockId: string; kind: "uploading" | "error"; message?: string } | null>(null);
   const fileRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const storageReadRef = useRef(false);
+
+  /* Ao abrir o editor de uma campanha já criada, aplica o rascunho deixado pelo wizard de criação. */
+  useEffect(() => {
+    if (!props.campaignId || storageReadRef.current) return;
+    storageReadRef.current = true;
+    const keys = [`crm-multi:email-draft:${props.campaignId}`, "crm-multi:email-draft"];
+    for (const key of keys) {
+      try {
+        const raw = sessionStorage.getItem(key);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        setDoc(parsed.document ?? props.initialDocument);
+        setSubject(parsed.subject ?? props.initialSubject);
+        setPreheader(parsed.preheader ?? props.initialPreheader);
+        setProvider(parsed.settings?.provider ?? props.initialSettings.provider ?? "");
+        setFromEmail(parsed.settings?.from_email ?? props.initialSettings.from_email ?? "");
+        setFromName(parsed.settings?.from_name ?? props.initialSettings.from_name ?? "");
+        setReplyTo(parsed.settings?.reply_to ?? props.initialSettings.reply_to ?? "");
+        sessionStorage.removeItem(key);
+        if (key !== `crm-multi:email-draft:${props.campaignId}`) {
+          sessionStorage.removeItem(`crm-multi:email-draft:${props.campaignId}`);
+        }
+        break;
+      } catch {
+        // ignora parse erro
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.campaignId]);
 
   const selected = doc.blocks.find((b) => b.id === selectedId) ?? null;
   const compiledHtml = useMemo(() => compileEmailHtml(doc, { title: subject }), [doc, subject]);
@@ -182,7 +223,8 @@ export function EmailEditor(props: EmailEditorProps) {
       updateBlock(blockId, { src: json.data.url } as Partial<EmailBlock>);
       setUploadState(null);
     } catch (err) {
-      setUploadState({ blockId, kind: "error", message: err instanceof Error ? err.message : "Falha no upload." });
+      const e = err as Error;
+      setUploadState({ blockId, kind: "error", message: e.message ?? "Falha no upload." });
     }
   }
 
@@ -191,30 +233,55 @@ export function EmailEditor(props: EmailEditorProps) {
       setSaveState({ kind: "error", message: "Informe o assunto do e-mail." });
       return;
     }
+    const payload = {
+      document: doc,
+      subject: subject.trim(),
+      preheader: preheader.trim() || null,
+      provider: provider || null,
+      from_email: fromEmail.trim() || undefined,
+      from_name: fromName.trim() || undefined,
+      reply_to: replyTo.trim() || undefined,
+    };
+
+    // Modo rascunho (criação de campanha): não há campaignId ainda.
+    // Salva localmente e avisa o pai via onSaveDraft.
+    if (!props.campaignId) {
+      if (!props.onSaveDraft) {
+        setSaveState({ kind: "error", message: "Configure um callback para salvar o rascunho." });
+        return;
+      }
+      setSaveState({ kind: "saving" });
+      try {
+        await props.onSaveDraft(payload);
+        setSaveState({ kind: "saved", message: "Rascunho de e-mail salvo localmente." });
+      } catch (err) {
+        const e = err as Error;
+        setSaveState({ kind: "error", message: e.message ?? "Falha ao salvar rascunho." });
+      }
+      return;
+    }
+
     setSaveState({ kind: "saving" });
     try {
       const res = await fetch(`/api/v1/campaigns/${props.campaignId}/email`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          document: doc,
-          subject: subject.trim(),
-          preheader: preheader.trim() || null,
-          provider: provider || null,
-          from_email: fromEmail.trim() || undefined,
-          from_name: fromName.trim() || undefined,
-          reply_to: replyTo.trim() || undefined,
-        }),
+        body: JSON.stringify(payload),
       });
       const json = (await res.json().catch(() => null)) as { success?: boolean; error?: { message?: string }; message?: string } | null;
       if (!res.ok || !json?.success) throw new Error(json?.error?.message ?? "Falha ao salvar.");
       setSaveState({ kind: "saved", message: "Documento e HTML compilado salvos." });
     } catch (err) {
-      setSaveState({ kind: "error", message: err instanceof Error ? err.message : "Falha ao salvar." });
+      const e = err as Error;
+      setSaveState({ kind: "error", message: e.message ?? "Falha ao salvar." });
     }
   }
 
   async function sendTest() {
+    if (!props.campaignId) {
+      setTestState({ kind: "error", message: "Salve a campanha como rascunho antes de enviar o e-mail de teste." });
+      return;
+    }
     const to = testTo.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
       setTestState({ kind: "error", message: "Informe um e-mail válido para o teste." });
@@ -235,7 +302,8 @@ export function EmailEditor(props: EmailEditorProps) {
         message: json.data?.simulated ? "Teste simulado (sem provedor conectado — conecte SMTP/Resend em Integrações)." : `Teste enviado via ${json.data?.provider ?? "provedor"}.`,
       });
     } catch (err) {
-      setTestState({ kind: "error", message: err instanceof Error ? err.message : "Falha no envio de teste." });
+      const e = err as Error;
+      setTestState({ kind: "error", message: e.message ?? "Falha no envio de teste." });
     }
   }
 
@@ -511,8 +579,11 @@ export function EmailEditor(props: EmailEditorProps) {
         <button type="button" className="btn-ghost-native" disabled={!canUndo} onClick={undo} aria-label="Desfazer"><Undo2 className="h-4 w-4" aria-hidden /> Desfazer</button>
         <button type="button" className="btn-ghost-native" disabled={!canRedo} onClick={redo} aria-label="Refazer"><Redo2 className="h-4 w-4" aria-hidden /> Refazer</button>
         <span className="ms-auto" />
+        <button type="button" className="btn-ghost-native" disabled={!canUndo || !props.campaignId} onClick={undo} aria-label="Desfazer"><Undo2 className="h-4 w-4" aria-hidden /> Desfazer</button>
+        <button type="button" className="btn-ghost-native" disabled={!canRedo || !props.campaignId} onClick={redo} aria-label="Refazer"><Redo2 className="h-4 w-4" aria-hidden /> Refazer</button>
+        <span className="mx-1 hidden h-5 w-px bg-white/10 sm:block" aria-hidden />
         <button type="button" className="btn-primary-native" disabled={saveState.kind === "saving"} onClick={() => void save()}>
-          {saveState.kind === "saving" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null} Salvar e-mail
+          {saveState.kind === "saving" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null} {props.campaignId ? "Salvar e-mail" : "Salvar rascunho de e-mail"}
         </button>
       </div>
       {saveState.kind === "saved" && <p role="status" className="rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-3 py-2 text-sm text-emerald-200">{saveState.message}</p>}
@@ -628,7 +699,7 @@ export function EmailEditor(props: EmailEditorProps) {
         <p className="text-xs text-zinc-500">Usa o documento atual (mesmo sem salvar) e o provedor configurado acima. Variáveis são enviadas literais no teste.</p>
         <div className="flex flex-col gap-2 sm:flex-row">
           <input type="email" className="field-input sm:max-w-sm" placeholder="voce@empresa.com" value={testTo} onChange={(e) => setTestTo(e.target.value)} aria-label="E-mail para o teste" />
-          <button type="button" className="btn-primary-native justify-center" disabled={testState.kind === "sending"} onClick={() => void sendTest()}>
+          <button type="button" className="btn-primary-native justify-center" disabled={testState.kind === "sending" || !props.campaignId} onClick={() => void sendTest()}>
             {testState.kind === "sending" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null} Enviar teste
           </button>
         </div>

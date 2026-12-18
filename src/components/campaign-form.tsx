@@ -1,8 +1,15 @@
 "use client";
 
 import { useActionState, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, AlertContent, AlertDescription, AlertIndicator, AlertTitle } from "@heroui/react";
+import Link from "next/link";
 import { Info } from "lucide-react";
+import {
+  Alert,
+  AlertContent,
+  AlertDescription,
+  AlertIndicator,
+  AlertTitle,
+} from "@heroui/react";
 import type { Campaign, CampaignChannel } from "@/db/schema";
 import {
   createCampaignAction,
@@ -12,9 +19,21 @@ import {
 } from "@/app/campaign-actions";
 import { CAMPAIGN_CHANNELS_ORDER, CHANNEL_META } from "@/components/campaign-badges";
 import type { ChannelConfigStatus } from "@/lib/campaign-providers";
-import { campaignAudienceSchema, campaignBaseSchema } from "@/lib/validators";
-import { FieldError, FieldHelp, WizardShell, type WizardFieldErrors, type WizardStepDef } from "@/components/wizard/wizard-shell";
+import { PROVIDERS } from "@/lib/integrations/registry";
+import {
+  campaignAudienceSchema,
+  campaignBaseSchema,
+} from "@/lib/validators";
+import {
+  FieldError,
+  FieldHelp,
+  WizardShell,
+  type WizardFieldErrors,
+  type WizardStepDef,
+} from "@/components/wizard/wizard-shell";
 import { formatDraftTime, useWizardDraft } from "@/components/wizard/use-wizard-draft";
+import { EmailEditor } from "@/components/email/email-editor";
+import type { EmailDocument } from "@/lib/email/blocks";
 
 interface CampaignFormProps {
   companies: { id: string; name: string }[];
@@ -39,7 +58,8 @@ const VARIABLES: { token: string; label: string }[] = [
   { token: "{{player_id}}", label: "metadata.*" },
 ];
 
-type TemplateState = Record<CampaignChannel, { subject: string; body: string }>;
+type TemplateField = { subject: string; body: string };
+type TemplateState = Record<CampaignChannel, TemplateField>;
 
 const emptyTemplates = (): TemplateState => ({
   whatsapp: { subject: "", body: "" },
@@ -49,18 +69,19 @@ const emptyTemplates = (): TemplateState => ({
   voice: { subject: "", body: "" },
 });
 
+const EMPTY_DOC: EmailDocument = {
+  version: 1,
+  backgroundColor: "#ffffff",
+  pageBackgroundColor: "#f3f4f6",
+  blocks: [],
+};
+
 function toLocalInputValue(value: Date | string | null | undefined): string {
   if (!value) return "";
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return "";
   const local = new Date(d.getTime() - d.getTimezoneOffset() * 60_000);
   return local.toISOString().slice(0, 16);
-}
-
-interface Preview {
-  total: number;
-  byChannel: Record<CampaignChannel, number>;
-  sample: { id: string; name: string }[];
 }
 
 function errorsFromZod(result: { success: boolean; error?: { issues: { path?: (string | number)[]; message: string }[] } }): WizardFieldErrors {
@@ -88,11 +109,18 @@ export function CampaignForm({
   );
   const formRef = useRef<HTMLFormElement | null>(null);
 
+  /* ------------------------------------------------------ dados da campanha */
   const [companyId, setCompanyId] = useState(initial?.companyId ?? defaultCompanyId ?? companies[0]?.id ?? "");
   const [nicheId, setNicheId] = useState(initial?.nicheId ?? defaultNicheId ?? "");
+  const [name, setName] = useState(initial?.name ?? "");
+  const [description, setDescription] = useState(initial?.description ?? "");
+
+  /* -------------------------------------------------------------- canais */
   const [channels, setChannels] = useState<CampaignChannel[]>(
     initial?.channels?.length ? initial.channels : ["whatsapp"],
   );
+
+  /* ----------------------------------------------------------- conteúdo */
   const [templates, setTemplates] = useState<TemplateState>(() => {
     const base = emptyTemplates();
     if (initial?.templates) {
@@ -103,19 +131,74 @@ export function CampaignForm({
     }
     return base;
   });
+
+  /* editor visual de e-mail (rascunho local durante a criação) */
+  const [emailDoc, setEmailDoc] = useState<EmailDocument>(EMPTY_DOC);
+  const [emailSubject, setEmailSubject] = useState(initial?.templates?.email?.subject ?? "");
+  const [emailPreheader, setEmailPreheader] = useState(initial?.templates?.email?.preheader ?? "");
+  const [emailSettings, setEmailSettings] = useState<{ provider: string; from_email: string; from_name: string; reply_to: string }>({
+    provider: "",
+    from_email: "",
+    from_name: "",
+    reply_to: "",
+  });
+  const [emailEditorSaved, setEmailEditorSaved] = useState(false);
+
+  /* guarda o rascunho de e-mail no sessionStorage para o editor ler após criar */
+  const saveEmailDraftToStorage = () => {
+    try {
+      sessionStorage.setItem(
+        "crm-multi:email-draft",
+        JSON.stringify({
+          document: emailDoc,
+          subject: emailSubject,
+          preheader: emailPreheader,
+          settings: emailSettings,
+        }),
+      );
+    } catch {
+      // sessionStorage indisponível: ignora silenciosamente.
+    }
+  };
+
+  const setTemplateField = (ch: CampaignChannel, field: "subject" | "body", value: string) => {
+    setTemplates((prev) => ({ ...prev, [ch]: { ...prev[ch], [field]: value } }));
+  };
+
+  const insertVariable = (ch: CampaignChannel, token: string) => {
+    setTemplates((prev) => {
+      const body = prev[ch].body;
+      const next = !body
+        ? `${token} `
+        : body.endsWith(" ") || body.endsWith("\n")
+          ? `${body}${token} `
+          : `${body} ${token} `;
+      return { ...prev, [ch]: { ...prev[ch], body: next } };
+    });
+  };
+
+  const toggleChannel = (ch: CampaignChannel, checked: boolean) => {
+    setChannels((prev) => {
+      if (checked) return prev.includes(ch) ? prev : [...prev, ch];
+      if (prev.length <= 1) return prev; // mantem ao menos um canal
+      return prev.filter((c) => c !== ch);
+    });
+  };
+
+  /* ------------------------------------------------------------ audiência */
   const [audienceStatus, setAudienceStatus] = useState(initial?.audience?.status ?? "");
   const [audienceSource, setAudienceSource] = useState(initial?.audience?.source ?? "");
   const [audienceQ, setAudienceQ] = useState(initial?.audience?.q ?? "");
   const [minScore, setMinScore] = useState(initial?.audience?.min_score != null ? String(initial.audience.min_score) : "");
+
   const [scheduledAt, setScheduledAt] = useState(toLocalInputValue(initial?.scheduledAt));
-  // Destino escolhido na Revisao: rascunho (padrao) ou agendar. "Criar" nunca envia.
+  /* "Criar" nunca envia: rascunho (padrão) ou agendar. */
   const [scheduleChosen, setScheduleChosen] = useState(Boolean(initial?.scheduledAt));
 
-  const [preview, setPreview] = useState<Preview | null>(null);
+  const [preview, setPreview] = useState<{ total: number; byChannel: Record<CampaignChannel, number>; sample: { id: string; name: string }[] } | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [reviewMeta, setReviewMeta] = useState<{ name: string; description: string }>({ name: initial?.name ?? "", description: initial?.description ?? "" });
 
-  // Etapas do filtro: nicho escolhido ou uniao de todos
   const stageOptions = useMemo(() => {
     const map = new Map<string, string>();
     const source = nicheId ? niches.filter((n) => n.id === nicheId) : niches;
@@ -123,7 +206,6 @@ export function CampaignForm({
     return [...map.entries()];
   }, [niches, nicheId]);
 
-  // Previa da audiencia (debounce) — reutilizada do formulario original, sem mudanca de comportamento.
   useEffect(() => {
     if (!companyId) {
       setPreview(null);
@@ -142,7 +224,7 @@ export function CampaignForm({
             min_score: minScore ? Number(minScore) : null,
           },
         });
-        setPreview(result as Preview);
+        setPreview(result as { total: number; byChannel: Record<CampaignChannel, number>; sample: { id: string; name: string }[] });
       } catch {
         setPreview(null);
       } finally {
@@ -152,42 +234,67 @@ export function CampaignForm({
     return () => clearTimeout(timer);
   }, [companyId, nicheId, audienceStatus, audienceSource, audienceQ, minScore]);
 
-  const toggleChannel = (ch: CampaignChannel, checked: boolean) => {
-    setChannels((prev) => {
-      if (checked) return prev.includes(ch) ? prev : [...prev, ch];
-      if (prev.length <= 1) return prev; // mantem ao menos um canal
-      return prev.filter((c) => c !== ch);
-    });
-  };
+  /* ------------------------------------------------------ rascunho local */
+  const draft = useWizardDraft({ draftKey: isEdit ? null : "crm-multi:campaign:nova:v1", formRef });
 
-  const setTemplateField = (ch: CampaignChannel, field: "subject" | "body", value: string) => {
-    setTemplates((prev) => ({ ...prev, [ch]: { ...prev[ch], [field]: value } }));
-  };
+  useEffect(() => {
+    if (draft.status !== "restored" || !formRef.current) return;
+    const fd = new FormData(formRef.current);
+    const get = (k: string) => {
+      const v = fd.get(k);
+      return typeof v === "string" ? v : "";
+    };
+    setName(get("name"));
+    setCompanyId(get("company_id"));
+    setNicheId(get("niche_id"));
+    setDescription(get("description"));
+    const restoredChannels = fd
+      .getAll("channel")
+      .filter((v): v is CampaignChannel => typeof v === "string" && (CAMPAIGN_CHANNELS_ORDER as string[]).includes(v));
+    if (restoredChannels.length) setChannels(restoredChannels);
+    setAudienceStatus(get("audience_status"));
+    setAudienceSource(get("audience_source"));
+    setAudienceQ(get("audience_q"));
+    setMinScore(get("audience_min_score"));
+    if (get("scheduled_at")) {
+      setScheduledAt(get("scheduled_at"));
+      setScheduleChosen(true);
+    }
+    // Restaurar rascunho de e-mail do sessionStorage (se houver).
+    try {
+      const raw = sessionStorage.getItem("crm-multi:email-draft");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        setEmailDoc(parsed.document ?? EMPTY_DOC);
+        setEmailSubject(parsed.subject ?? "");
+        setEmailPreheader(parsed.preheader ?? "");
+        setEmailSettings(parsed.settings ?? emailSettings);
+        setEmailEditorSaved(true);
+        sessionStorage.removeItem("crm-multi:email-draft");
+      }
+    } catch {
+      // ignora parse erro
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft.status]);
 
-  const insertVariable = (ch: CampaignChannel, token: string) => {
-    setTemplates((prev) => {
-      const body = prev[ch].body;
-      const next = !body ? `${token} ` : body.endsWith(" ") || body.endsWith("\n") ? `${body}${token} ` : `${body} ${token} `;
-      return { ...prev, [ch]: { ...prev[ch], body: next } };
-    });
-  };
-
+  /* ------------------------------------------------------- provedores email */
   const configByChannel = new Map((channelConfig ?? []).map((c) => [c.channel, c]));
-  const selectedChannels = CAMPAIGN_CHANNELS_ORDER.filter((ch) => channels.includes(ch));
+  const emailChannelConfigured = configByChannel.get("email")?.configured ?? false;
+  const emailProviders = PROVIDERS.filter((p) => p.channel === "email").map((p) => ({
+    id: p.id,
+    label: p.name,
+    configured: emailChannelConfigured,
+  }));
 
+  /* ---------------------------------------------------------- passos wizard */
   const steps: WizardStepDef[] = useMemo(
     () => [
       { id: "dados", title: "Dados", description: "Identifique a campanha. Criar salva como rascunho ou agendada — nada é enviado ainda." },
-      { id: "canais", title: "Canais", description: "Escolha onde a campanha será entregue. Cada canal tem uma mensagem própria." },
-      ...selectedChannels.map((ch) => ({
-        id: `msg-${ch}`,
-        title: `Mensagem · ${CHANNEL_META[ch].label}`,
-        description: `Escreva a mensagem de ${CHANNEL_META[ch].label}. Variáveis são preenchidas por lead no envio.`,
-      })),
-      { id: "publico", title: "Público", description: "Quem recebe: leads da empresa/nicho que atendem aos filtros." },
-      { id: "revisao", title: "Revisão", description: "Confira canais, mensagens e público antes de confirmar." },
+      { id: "canais", title: "Canais", description: "Escolha onde a campanha será entregue. Cada canal ativado ganha sua própria mensagem no passo seguinte." },
+      { id: "conteudo", title: "Conteúdo", description: "Escreva a mensagem de cada canal. Para e-mail use o editor visual (arrastar e soltar)." },
+      { id: "publico-revisao", title: "Público e revisão", description: "Quem recebe e confirmação final. Nada é enviado até você enviar ou agendar." },
     ],
-    // selectedChannels derivado de `channels` (estado); deps via string estavel evita loop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [channels.join(",")],
   );
@@ -200,57 +307,21 @@ export function CampaignForm({
       description: "dados",
       channels: "canais",
       channel: "canais",
-      templates: selectedChannels[0] ? `msg-${selectedChannels[0]}` : "canais",
-      audience_status: "publico",
-      audience_source: "publico",
-      audience_q: "publico",
-      audience_min_score: "publico",
-      scheduled_at: "revisao",
+      audience_status: "publico-revisao",
+      audience_source: "publico-revisao",
+      audience_q: "publico-revisao",
+      audience_min_score: "publico-revisao",
+      scheduled_at: "publico-revisao",
     };
     for (const ch of CAMPAIGN_CHANNELS_ORDER) {
-      map[`tpl_${ch}_body`] = `msg-${ch}`;
-      map[`tpl_${ch}_subject`] = `msg-${ch}`;
+      map[`tpl_${ch}_body`] = "conteudo";
+      map[`tpl_${ch}_subject`] = "conteudo";
     }
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channels.join(",")]);
 
-  // Rascunho local (somente na criacao). Templates/audiencia NAO sao segredos: podem ir ao rascunho.
-  const draft = useWizardDraft({ draftKey: isEdit ? null : "crm-multi:campaign:nova:v1", formRef });
-
-  // Sincroniza estados controlados apos restaurar o rascunho (restore escreve no DOM).
-  useEffect(() => {
-    if (draft.status !== "restored" || !formRef.current) return;
-    const fd = new FormData(formRef.current);
-    const get = (k: string) => {
-      const v = fd.get(k);
-      return typeof v === "string" ? v : "";
-    };
-    if (get("company_id")) setCompanyId(get("company_id"));
-    setNicheId(get("niche_id"));
-    const restoredChannels = fd
-      .getAll("channel")
-      .filter((v): v is CampaignChannel => typeof v === "string" && (CAMPAIGN_CHANNELS_ORDER as string[]).includes(v));
-    if (restoredChannels.length) setChannels(restoredChannels);
-    setTemplates((prev) => {
-      const next = { ...prev };
-      for (const ch of CAMPAIGN_CHANNELS_ORDER) {
-        next[ch] = { subject: get(`tpl_${ch}_subject`), body: get(`tpl_${ch}_body`) };
-        if (!next[ch].body && prev[ch].body) next[ch] = prev[ch];
-      }
-      return next;
-    });
-    setAudienceStatus(get("audience_status"));
-    setAudienceSource(get("audience_source"));
-    setAudienceQ(get("audience_q"));
-    setMinScore(get("audience_min_score"));
-    if (get("scheduled_at")) {
-      setScheduledAt(get("scheduled_at"));
-      setScheduleChosen(true);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft.status]);
-
+  /* ------------------------------------------------------- validação por passo */
   const validateById = (stepId: string, form: HTMLFormElement): WizardFieldErrors => {
     const fd = new FormData(form);
     const get = (k: string) => {
@@ -261,26 +332,27 @@ export function CampaignForm({
       return errorsFromZod(
         campaignBaseSchema
           .pick({ name: true, company_id: true, niche_id: true, description: true })
-          .safeParse({ name: get("name"), company_id: companyId, niche_id: nicheId || null, description: get("description") || undefined }),
+          .safeParse({ name, company_id: companyId, niche_id: nicheId || null, description: description || undefined }),
       );
     }
     if (stepId === "canais") {
       return channels.length ? {} : { channel: "Selecione ao menos um canal de envio." };
     }
-    if (stepId.startsWith("msg-")) {
-      const ch = stepId.slice("msg-".length) as CampaignChannel;
+    if (stepId === "conteudo") {
       const errs: WizardFieldErrors = {};
-      if (ch === "email" && !templates.email.subject.trim()) {
-        errs.tpl_email_subject = "Informe o assunto do e-mail.";
-      }
-      if (!templates[ch].body.trim()) {
-        errs[`tpl_${ch}_body`] = `Escreva a mensagem de ${CHANNEL_META[ch].label} (não pode ficar vazia).`;
-      } else if (templates[ch].body.length > 10000) {
-        errs[`tpl_${ch}_body`] = "Mensagem muito longa (máximo de 10.000 caracteres).";
+      for (const ch of channels) {
+        if (!templates[ch].body.trim()) {
+          errs[`tpl_${ch}_body`] = `Escreva a mensagem de ${CHANNEL_META[ch].label} (não pode ficar vazia).`;
+        } else if (templates[ch].body.length > 10000) {
+          errs[`tpl_${ch}_body`] = "Mensagem muito longa (máximo de 10.000 caracteres).";
+        }
+        if (ch === "email" && !templates.email.subject.trim()) {
+          errs.tpl_email_subject = "Informe o assunto do e-mail.";
+        }
       }
       return errs;
     }
-    if (stepId === "publico") {
+    if (stepId === "publico-revisao") {
       const result = campaignAudienceSchema.safeParse({
         status: audienceStatus || null,
         source: audienceSource || null,
@@ -292,24 +364,17 @@ export function CampaignForm({
         errs.audience_min_score = "Score mínimo entre 0 e 100.";
         delete errs.min_score;
       }
-      return errs;
-    }
-    if (stepId === "revisao") {
-      // Validacao completa (sincrona): roda todas as etapas; shell salta a do 1o erro.
-      for (const s of steps.filter((x) => x.id !== "revisao")) {
-        const errs = validateById(s.id, form);
-        if (Object.keys(errs).length) return errs;
-      }
       if (scheduleChosen && !scheduledAt) {
         return { scheduled_at: "Escolha a data/hora do agendamento — ou volte ao rascunho." };
       }
+      return errs;
     }
     return {};
   };
 
   const handleStepChange = (index: number, stepId: string) => {
     if (!isEdit) draft.recordStep(index);
-    if (stepId === "revisao" && formRef.current) {
+    if (stepId === "publico-revisao" && formRef.current) {
       const fd = new FormData(formRef.current);
       const get = (k: string) => {
         const v = fd.get(k);
@@ -319,17 +384,14 @@ export function CampaignForm({
     }
   };
 
-  const draftIndicator = !isEdit && draft.savedAt ? (
-    <span className="inline-flex items-center gap-1.5 text-xs text-zinc-500" role="status">
-      <Info className="h-3.5 w-3.5" aria-hidden />
-      {draft.status === "restored" ? `Rascunho restaurado (salvo às ${formatDraftTime(draft.savedAt)})` : `Salvo às ${formatDraftTime(draft.savedAt)} neste navegador`}
-    </span>
-  ) : null;
+  /* ------------------------------------------------------- painéis das etapas */
+  const selectedChannels = CAMPAIGN_CHANNELS_ORDER.filter((ch) => channels.includes(ch));
 
   const renderMessagePanel = (ch: CampaignChannel) => {
     const meta = CHANNEL_META[ch];
     const Icon = meta.icon;
     const cfg = configByChannel.get(ch);
+    const isEmail = ch === "email";
     return (
       <div key={`msg-${ch}`} className="space-y-3">
         <p className="flex flex-wrap items-center gap-2 text-sm">
@@ -341,77 +403,122 @@ export function CampaignForm({
             </span>
           )}
         </p>
-        {ch === "email" && (
+        {isEmail ? (
+          <>
+            <div>
+              <label className="field-label" htmlFor="tpl_email_subject">
+                Assunto <span className="text-red-300">*</span>
+              </label>
+              <input
+                id="tpl_email_subject"
+                name="tpl_email_subject"
+                maxLength={200}
+                className="field-input"
+                placeholder="Seu bônus chegou, {{primeiro_nome}}!"
+                value={templates.email.subject}
+                onChange={(e) => setTemplateField("email", "subject", e.target.value)}
+              />
+              <FieldError name="tpl_email_subject" />
+            </div>
+            <div>
+              <label className="field-label" htmlFor="tpl_email_preheader">
+                Preheader (prévia na caixa de entrada)
+              </label>
+              <input
+                id="tpl_email_preheader"
+                name="tpl_email_preheader"
+                maxLength={300}
+                className="field-input"
+                placeholder="Texto curto que aparece ao lado do assunto."
+                value={emailPreheader}
+                onChange={(e) => setEmailPreheader(e.target.value)}
+              />
+              <FieldHelp>Opcional. Aparece ao lado do assunto na caixa de entrada do lead.</FieldHelp>
+            </div>
+            <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4">
+              <EmailEditor
+                campaignId={isEdit ? initial!.id : undefined}
+                campaignName={name || "Nova campanha"}
+                initialDocument={emailDoc.blocks.length ? emailDoc : EMPTY_DOC}
+                initialSubject={emailSubject}
+                initialPreheader={emailPreheader}
+                initialSettings={emailSettings}
+                providers={emailProviders}
+                onSaveDraft={({ document, subject, preheader, provider, from_email, from_name, reply_to }) => {
+                  setEmailDoc(document);
+                  setEmailSubject(subject);
+                  setEmailPreheader(preheader ?? "");
+                  setEmailSettings({ provider: provider ?? "", from_email: from_email ?? "", from_name: from_name ?? "", reply_to: reply_to ?? "" });
+                  setEmailEditorSaved(true);
+                  saveEmailDraftToStorage();
+                  setTemplateField("email", "subject", subject);
+                  setTemplateField("email", "body", preheader ?? "");
+                }}
+              />
+              {emailEditorSaved && (
+                <p role="status" className="mt-2 rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-3 py-2 text-sm text-emerald-200">
+                  Rascunho do e-mail salvo. Ele será aplicado à campanha ao criar.
+                </p>
+              )}
+              <p className="mt-2 text-xs text-zinc-500">
+                Dica: crie primeiro a campanha (rascunho) e, em seguida, abra o editor de e-mail
+                {isEdit && (
+                  <>
+                    {" "}
+                    <Link href={`/campaigns/${initial!.id}/editor`} className="font-medium text-blue-300 underline">
+                      editor de e-mail
+                    </Link>{" "}
+                    para refinar o layout visual com imagens e botões.
+                  </>
+                )}
+                {!isEdit && " (disponível após salvar a campanha)."}
+              </p>
+            </div>
+          </>
+        ) : (
           <div>
-            <label className="field-label" htmlFor="tpl_email_subject">
-              Assunto <span className="text-red-300">*</span>
+            <label className="field-label" htmlFor={`tpl_${ch}_body`}>
+              Mensagem <span className="text-red-300">*</span>
             </label>
-            <input
-              id="tpl_email_subject"
-              name="tpl_email_subject"
-              maxLength={200}
+            <textarea
+              id={`tpl_${ch}_body`}
+              name={`tpl_${ch}_body`}
+              rows={ch === "sms" ? 3 : 5}
+              maxLength={10000}
               className="field-input"
-              placeholder="Seu bônus chegou, {{primeiro_nome}}!"
-              value={templates.email.subject}
-              onChange={(e) => setTemplateField("email", "subject", e.target.value)}
-              aria-describedby={undefined}
+              placeholder={meta.example}
+              value={templates[ch].body}
+              onChange={(e) => setTemplateField(ch, "body", e.target.value)}
             />
-            <FieldError name="tpl_email_subject" />
+            <div className="mt-1.5 flex flex-wrap items-center gap-1">
+              <span className="text-[11px] text-zinc-500">Inserir nesta mensagem:</span>
+              {VARIABLES.map((v) => (
+                <button
+                  key={v.token}
+                  type="button"
+                  title={`${v.label} (${v.token})`}
+                  onClick={() => insertVariable(ch, v.token)}
+                  className="rounded-full border border-white/10 bg-white/[0.06] px-2 py-0.5 font-mono text-[11px] text-blue-200 transition hover:bg-white/[0.12]"
+                >
+                  {v.token}
+                </button>
+              ))}
+              <span className="ml-auto text-[11px] text-zinc-500 tabular-nums">{templates[ch].body.length}/10000</span>
+            </div>
+            <FieldError name={`tpl_${ch}_body`} />
+            {ch === "sms" && <p className="mt-1 text-xs text-zinc-500">SMS: mensagens longas custam múltiplos créditos no provedor.</p>}
+            {ch === "telegram" && (
+              <p className="mt-1 text-xs text-zinc-500">
+                Telegram: requer <span className="font-mono">metadata.telegram_chat_id</span> no lead.
+              </p>
+            )}
+            {ch === "whatsapp" && (
+              <p className="mt-1 text-xs text-zinc-500">
+                Use o telefone do lead (com DDI/55). Fora da janela de 24h, a Meta exige template aprovado.
+              </p>
+            )}
           </div>
         )}
-        <div>
-          <label className="field-label" htmlFor={`tpl_${ch}_body`}>
-            Mensagem <span className="text-red-300">*</span>
-          </label>
-          <textarea
-            id={`tpl_${ch}_body`}
-            name={`tpl_${ch}_body`}
-            rows={ch === "sms" ? 3 : 5}
-            maxLength={10000}
-            className="field-input"
-            placeholder={meta.example}
-            value={templates[ch].body}
-            onChange={(e) => setTemplateField(ch, "body", e.target.value)}
-          />
-          <div className="mt-1.5 flex flex-wrap items-center gap-1">
-            <span className="text-[11px] text-zinc-500">Inserir nesta mensagem:</span>
-            {VARIABLES.map((v) => (
-              <button
-                key={v.token}
-                type="button"
-                title={`${v.label} (${v.token})`}
-                onClick={() => insertVariable(ch, v.token)}
-                className="rounded-full border border-white/10 bg-white/[0.06] px-2 py-0.5 font-mono text-[11px] text-blue-200 transition hover:bg-white/[0.12]"
-              >
-                {v.token}
-              </button>
-            ))}
-            <span className="ml-auto text-[11px] text-zinc-500 tabular-nums">{templates[ch].body.length}/10000</span>
-          </div>
-          <FieldError name={`tpl_${ch}_body`} />
-          {ch === "email" && (
-            <p className="mt-1 text-xs text-zinc-500">
-              {isEdit ? (
-                <>
-                  Para layout visual com imagens e botões, use o{" "}
-                  <a className="font-medium text-blue-300 underline" href={`/campaigns/${initial!.id}/editor`}>editor de e-mail</a>{" "}
-                  (arrastar e soltar). O texto acima vira o fallback texto puro.
-                </>
-              ) : (
-                "Para layout visual com imagens e botões, crie a campanha e abra o editor de e-mail nela — o texto acima vira o fallback texto puro."
-              )}
-            </p>
-          )}
-          {ch === "sms" && <p className="mt-1 text-xs text-zinc-500">SMS: mensagens longas custam múltiplos créditos no provedor.</p>}
-          {ch === "telegram" && (
-            <p className="mt-1 text-xs text-zinc-500">
-              Telegram: requer <span className="font-mono">metadata.telegram_chat_id</span> no lead.
-            </p>
-          )}
-          {ch === "whatsapp" && (
-            <p className="mt-1 text-xs text-zinc-500">Use o telefone do lead (com DDI/55). Fora da janela de 24h, a Meta exige template aprovado.</p>
-          )}
-        </div>
       </div>
     );
   };
@@ -451,8 +558,6 @@ export function CampaignForm({
     </div>
   );
 
-  // Um painel por etapa, na MESMA ordem de `steps` (contrato do WizardShell).
-  // O input hidden de edicao vai DENTRO do primeiro painel.
   const panels = [
     <div key="dados" className="space-y-4">
       {isEdit && <input type="hidden" name="campaign_id" value={initial!.id} />}
@@ -468,6 +573,8 @@ export function CampaignForm({
             defaultValue={initial?.name ?? ""}
             placeholder="Ex.: Bônus boas-vindas — jogadores novos"
             className="field-input"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
           />
           <FieldError name="name" />
         </div>
@@ -505,6 +612,8 @@ export function CampaignForm({
           defaultValue={initial?.description ?? ""}
           placeholder="Objetivo, oferta, observações para a equipe…"
           className="field-input"
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
         />
         <FieldHelp>Só para a equipe — não aparece para o lead.</FieldHelp>
         <FieldError name="description" />
@@ -553,7 +662,7 @@ export function CampaignForm({
 
     ...selectedChannels.map((ch) => renderMessagePanel(ch)),
 
-    <div key="publico" className="space-y-4">
+    <div key="publico-revisao" className="space-y-4">
       <p className="text-xs text-zinc-500">
         Leads da empresa/nicho que atendem aos filtros. Leads sem contato para um canal (ou opt-out) são ignorados nesse canal.
       </p>
@@ -602,12 +711,10 @@ export function CampaignForm({
         </div>
       </div>
       {previewPanel}
-    </div>,
 
-    <div key="revisao" className="space-y-4">
-      <dl className="divide-y divide-white/[0.06] rounded-2xl border border-white/[0.08] bg-white/[0.03]">
+      <dl className="divide-y divide-white/[0.06] rounded-2xl border border-white/[0.08] bg-white/[0.03] mt-4">
         {[
-          ["Campanha", reviewMeta.name || initial?.name || "—"],
+          ["Campanha", reviewMeta.name || name || "—"],
           ["Empresa", companies.find((c) => c.id === companyId)?.name ?? "—"],
           ["Nicho", nicheId ? niches.find((n) => n.id === nicheId)?.name ?? "—" : "Todos os nichos"],
           ["Canais", selectedChannels.map((ch) => CHANNEL_META[ch].label).join(", ") || "—"],
@@ -619,32 +726,6 @@ export function CampaignForm({
         ))}
       </dl>
 
-      <div className="space-y-3">
-        {selectedChannels.map((ch) => {
-          const meta = CHANNEL_META[ch];
-          const cfg = configByChannel.get(ch);
-          return (
-            <div key={ch} className="rounded-2xl border border-dashed border-zinc-700 p-4 text-sm">
-              <p className="flex flex-wrap items-center gap-2 font-semibold">
-                {meta.label}
-                {cfg && (
-                  <span className={`text-[11px] font-medium ${cfg.configured ? "text-emerald-300" : "text-amber-300"}`}>
-                    {cfg.configured ? "Configurado — envio real" : "Sem credencial — modo simulado"}
-                  </span>
-                )}
-              </p>
-              {ch === "email" && (
-                <p className="mt-1 text-xs text-zinc-400">
-                  Assunto: <span className="text-zinc-200">{templates.email.subject || "—"}</span>
-                </p>
-              )}
-              <p className="mt-1 text-xs whitespace-pre-wrap text-zinc-300">{templates[ch].body || "—"}</p>
-            </div>
-          );
-        })}
-      </div>
-
-      {previewPanel}
       {preview && preview.total === 0 && (
         <p role="status" className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">
           Nenhum lead atende aos filtros agora. Você pode salvar como rascunho e enviar depois, quando houver público — ou voltar à etapa de público e ajustar os filtros.
@@ -676,7 +757,6 @@ export function CampaignForm({
             <FieldError name="scheduled_at" />
           </div>
         )}
-        {/* Mantem o campo no envio mesmo no modo rascunho (vazio = sem agendamento). */}
         {!scheduleChosen && <input type="hidden" name="scheduled_at" value="" />}
       </fieldset>
     </div>,
@@ -708,17 +788,28 @@ export function CampaignForm({
         pending={pending}
         pendingLabel="Salvando…"
         cancelHref={isEdit ? `/campaigns/${initial!.id}` : "/campaigns"}
-        draftIndicator={draftIndicator}
-        onSaveDraft={isEdit ? undefined : () => draft.saveNow()}
+        draftIndicator={!isEdit && draft.savedAt ? (
+          <span className="inline-flex items-center gap-1.5 text-xs text-zinc-500" role="status">
+            <Info className="h-3.5 w-3.5" aria-hidden />
+            {draft.status === "restored" ? `Rascunho restaurado (salvo às ${formatDraftTime(draft.savedAt)})` : `Salvo às ${formatDraftTime(draft.savedAt)} neste navegador`}
+          </span>
+        ) : null}
+        onSaveDraft={isEdit ? undefined : () => {
+          saveEmailDraftToStorage();
+          draft.saveNow();
+        }}
         onStepChange={handleStepChange}
         onSubmitConfirmed={() => {
-          if (!isEdit) draft.clearDraft();
+          if (!isEdit) {
+            saveEmailDraftToStorage();
+            draft.clearDraft();
+          }
         }}
       >
         {panels}
       </WizardShell>
       <p className="mt-3 text-xs text-zinc-500">
-        Criar não envia nada: o envio acontece na tela da campanha (Enviar agora / Agendar).
+        Criar não envia nada: o envio acontece na tela da campanha (Enviar agora / Agendar). O editor visual de e-mail fica disponível na campanha criada.
       </p>
     </>
   );
