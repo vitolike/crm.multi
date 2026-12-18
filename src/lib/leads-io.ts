@@ -699,3 +699,36 @@ export function cellText(value: unknown): string {
   if (typeof value === "boolean") return value ? "sim" : "nao";
   return String(value);
 }
+
+/* ------------------------------------------------- envio em chunks (Vercel) */
+
+/** Alvo de bytes por request de envio (limite da Vercel: ~4,5 MB/corpo). */
+export const IMPORT_CHUNK_BYTES = 1_400_000;
+
+/**
+ * Fatia linhas mapeadas em chunks cujo JSON fica abaixo de maxBytes (sempre
+ * >=1 linha por chunk). A Vercel limita o corpo de serverless functions a
+ * ~4,5 MB: o wizard manda o primeiro chunk na criacao do job (POST /api/imports)
+ * e os demais em POST /api/imports/:id/rows — imports de qualquer tamanho
+ * funcionam sem estourar o limite da plataforma.
+ */
+export function chunkRowsByBytes(
+  rows: Array<Record<string, unknown>>,
+  maxBytes: number,
+): Array<Array<Record<string, unknown>>> {
+  const chunks: Array<Array<Record<string, unknown>>> = [];
+  let current: Array<Record<string, unknown>> = [];
+  let size = 2;
+  for (const row of rows) {
+    const rowSize = JSON.stringify(row).length + 1;
+    if (current.length > 0 && size + rowSize > maxBytes) {
+      chunks.push(current);
+      current = [];
+      size = 2;
+    }
+    current.push(row);
+    size += rowSize;
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}

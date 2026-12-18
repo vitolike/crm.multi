@@ -20,6 +20,8 @@ import {
   spreadsheetCellText,
   suggestMapping,
   validateLeadRow,
+  chunkRowsByBytes,
+  IMPORT_CHUNK_BYTES,
   NATIVE_LEAD_FIELDS,
   serializeDelimited,
   type Delimiter,
@@ -298,6 +300,9 @@ export function ImportForm({
       (table?.headers ?? []).forEach((h, i) => {
         mappingObj[h] = mapping[i] ?? "ignore";
       });
+      const allRows = builtRows.map((r) => ({ ...r.data, _row: r.rowNumber }));
+      const chunks = chunkRowsByBytes(allRows, IMPORT_CHUNK_BYTES);
+      // 1) cria o job com o primeiro chunk (corpo pequeno — cabe na Vercel)
       const res = await fetch("/api/imports", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -310,7 +315,7 @@ export function ImportForm({
           mapping: mappingObj,
           dedup_key: dedupKey,
           dedup_action: dedupAction,
-          rows: builtRows.map((r) => ({ ...r.data, _row: r.rowNumber })),
+          rows: chunks[0] ?? [],
         }),
       });
       const payload = (await res.json().catch(() => null)) as {
@@ -320,6 +325,23 @@ export function ImportForm({
       if (!res.ok || !payload?.data) throw new Error(payload?.error?.message ?? "Nao foi possivel criar a importacao.");
       let current = payload.data;
       setJob(current);
+      // 2) anexa os chunks restantes (envio em chunks — sem limite de tamanho)
+      for (const chunk of chunks.slice(1)) {
+        const app = await fetch(`/api/imports/${current.id}/rows`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rows: chunk }),
+        });
+        const appPayload = (await app.json().catch(() => null)) as {
+          data?: ImportJob;
+          error?: { message?: string };
+        } | null;
+        if (!app.ok || !appPayload?.data) {
+          throw new Error(appPayload?.error?.message ?? "Falha ao enviar as linhas da importacao.");
+        }
+        current = appPayload.data;
+        setJob(current);
+      }
       let guard = Math.ceil(current.total_rows / 500) + 10;
       while ((current.status === "queued" || current.status === "running") && guard-- > 0) {
         const disp = await fetch(`/api/imports/${current.id}/dispatch`, {

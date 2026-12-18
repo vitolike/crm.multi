@@ -117,8 +117,12 @@ export const EMAIL_IMAGE_MIMES = {
 export type EmailImageMime = keyof typeof EMAIL_IMAGE_MIMES;
 
 export function maxEmailImageBytes(): number {
-  const mb = Number(process.env.EMAIL_UPLOAD_MAX_MB ?? "5");
-  const safe = Number.isFinite(mb) && mb > 0 ? Math.min(mb, 25) : 5;
+  // Na Vercel o corpo de serverless functions e limitado a ~4,5 MB pela
+  // plataforma: o padrao cai para 4 MB la (erro amigavel da app em vez de
+  // 413 opaco). Fora dela, 5 MB como antes. EMAIL_UPLOAD_MAX_MB sobrepoe.
+  const fallback = process.env.VERCEL ? "4" : "5";
+  const mb = Number(process.env.EMAIL_UPLOAD_MAX_MB ?? fallback);
+  const safe = Number.isFinite(mb) && mb > 0 ? Math.min(mb, 25) : Number(fallback);
   return Math.floor(safe * 1024 * 1024);
 }
 

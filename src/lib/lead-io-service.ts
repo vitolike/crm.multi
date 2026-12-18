@@ -146,6 +146,38 @@ export async function getLeadImport(id: string): Promise<LeadImportRow> {
   return rows[0];
 }
 
+/**
+ * Anexa linhas a um job já criado (envio em chunks). Necessário na Vercel:
+ * serverless functions limitam o corpo a ~4,5 MB, então o wizard envia o
+ * primeiro chunk na criação e os demais aqui, mantendo cada request pequeno.
+ * Só aceita anexo em jobs não finalizados; o total respeita IMPORT_MAX_ROWS.
+ * O processamento (dispatch) lê o job a cada chunk, então anexas durante o
+ * processamento também são absorvidas com segurança.
+ */
+export async function appendLeadImportRows(
+  id: string,
+  rows: Record<string, unknown>[],
+): Promise<LeadImportRow> {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw unprocessable("Nenhuma linha para adicionar.");
+  }
+  const job = await getLeadImport(id);
+  if (job.status === "completed" || job.status === "failed") {
+    throw unprocessable(`Importacao ja finalizada (status ${job.status}).`);
+  }
+  const current = job.rows ?? [];
+  const total = current.length + rows.length;
+  if (total > IMPORT_MAX_ROWS()) {
+    throw unprocessable(`Limite excedido: maximo ${IMPORT_MAX_ROWS()} linhas por importacao.`);
+  }
+  const [updated] = await db
+    .update(leadImports)
+    .set({ rows: [...current, ...rows], totalRows: total, updatedAt: new Date() })
+    .where(eq(leadImports.id, id))
+    .returning();
+  return updated;
+}
+
 export async function listLeadImports(companyId?: string, limit = 20): Promise<LeadImportRow[]> {
   return db
     .select()

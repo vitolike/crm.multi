@@ -316,7 +316,12 @@ Prévia (20 linhas) → mapeamento de colunas para campos nativos, dinâmicos, `
 **criar campo novo inline** → deduplicação configurável (`auto|email|phone|cpf|document|external_id|email+phone`
 × `skip|update|create`) → pré-validação linha a linha → execução em **fila por chunks de 500**
 (`POST /api/imports` cria o job; `POST /api/imports/:id/dispatch` processa o próximo chunk — retomável;
-`GET /api/imports/:id` para polling) → relatório com totais e **download do CSV de erros**. Normalizações:
+`GET /api/imports/:id` para polling) → relatório com totais e **download do CSV de erros**.
+**Envio em chunks:** o wizard manda as linhas em fatias de ~1,4 MB (primeiro chunk na criação do job,
+demais em `POST /api/imports/:id/rows`) — imports de qualquer tamanho funcionam na **Vercel**, que
+limita o corpo de cada request a ~4,5 MB. O mesmo teto vale para outras uploads: imagens do editor
+de e-mail (padrão 4 MB na Vercel, 5 MB fora; use o storage S3/R2 — o filesystem da Vercel é
+somente leitura) e import de segmentos CSV (`/igaming/segments/import`, 4 MB na Vercel). Normalizações:
 e-mail minúsculo, telefone E.164 (`+55…` assumido sem DDI), tags minúsculas; células são anti-CSV-injection na
 saída. Limites por env: `LEAD_IMPORT_MAX_ROWS` (padrão 100000). Auditoria em `lead_imports` (ator, hash SHA-256
 do arquivo, contagens).

@@ -7,7 +7,10 @@ import { unprocessable } from "@/lib/errors";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const MAX_CSV_BYTES = 10 * 1024 * 1024; // 10 MB
+// Na Vercel o corpo de serverless functions e limitado a ~4,5 MB pela
+// plataforma; o teto da app cai para 4 MB la (erro amigavel em vez de 413
+// opaco). Fora dela, 10 MB.
+const MAX_CSV_BYTES = process.env.VERCEL ? 4 * 1024 * 1024 : 10 * 1024 * 1024;
 
 /**
  * POST /api/v1/igaming/segments/import (spec 4.4, multipart/form-data)
