@@ -1,8 +1,12 @@
-import { and, asc, count, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import {
   DEFAULT_STAGES,
   apiKeys,
+  campaigns,
+  campaignDeliveries,
+  chatConversations,
+  chatMessages,
   companies,
   companyNiches,
   leadActivities,
@@ -633,6 +637,60 @@ export async function listLeadActivities(leadId: string, limit = 100) {
     .where(eq(leadActivities.leadId, leadId))
     .orderBy(desc(leadActivities.createdAt))
     .limit(limit);
+}
+
+/** Comunicacoes enviadas ao lead por campanhas (e-mail, WhatsApp, SMS, Telegram, voz). */
+export async function listCampaignDeliveriesForLead(leadId: string) {
+  return db
+    .select({
+      id: campaignDeliveries.id,
+      campaignId: campaignDeliveries.campaignId,
+      campaignName: campaigns.name,
+      channel: campaignDeliveries.channel,
+      recipient: campaignDeliveries.recipient,
+      status: campaignDeliveries.status,
+      sentAt: campaignDeliveries.sentAt,
+      createdAt: campaignDeliveries.createdAt,
+    })
+    .from(campaignDeliveries)
+    .leftJoin(campaigns, eq(campaignDeliveries.campaignId, campaigns.id))
+    .where(eq(campaignDeliveries.leadId, leadId))
+    .orderBy(asc(campaignDeliveries.createdAt));
+}
+
+/** Interacoes de chat do lead: conversas e mensagens (entrada/saida). */
+export async function listChatInteractionsForLead(leadId: string) {
+  const conversations = await db
+    .select()
+    .from(chatConversations)
+    .where(eq(chatConversations.leadId, leadId))
+    .orderBy(asc(chatConversations.createdAt));
+
+  const convIds = conversations.map((c) => c.id);
+  let messages: Array<{
+    id: string;
+    conversationId: string;
+    role: string;
+    content: string;
+    channel: string | null;
+    createdAt: Date;
+  }> = [];
+  if (convIds.length) {
+    messages = await db
+      .select({
+        id: chatMessages.id,
+        conversationId: chatMessages.conversationId,
+        role: chatMessages.role,
+        content: chatMessages.content,
+        channel: chatMessages.channel,
+        createdAt: chatMessages.createdAt,
+      })
+      .from(chatMessages)
+      .where(inArray(chatMessages.conversationId, convIds))
+      .orderBy(asc(chatMessages.createdAt));
+  }
+
+  return { conversations, messages };
 }
 
 /**

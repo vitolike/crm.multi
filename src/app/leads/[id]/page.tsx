@@ -1,17 +1,41 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, History, NotebookPen, PencilLine, Save, StickyNote, Tags, Trash2 } from "lucide-react";
-import { addLeadNoteAction, deleteLeadAction, updateLeadOrgAction } from "@/app/actions";
+import { ArrowLeft, History, NotebookPen, PencilLine, StickyNote, Trash2 } from "lucide-react";
+import { addLeadNoteAction, deleteLeadAction } from "@/app/actions";
 import { DbErrorPanel } from "@/components/db-error";
 import { LeadForm } from "@/components/lead-form";
+import LeadLifecycleFlow from "@/components/lead-lifecycle-flow";
 import { StatusChip } from "@/components/status-chip";
-import { StatusForm } from "@/components/status-form";
-import { formatDate, formatMetadataValue, initials, maskCpf } from "@/lib/format";
-import { listAllEffectiveLeadFields, listEffectiveLeadFields } from "@/lib/lead-fields";
+import { formatDate, initials, maskCpf } from "@/lib/format";
 import { getScope } from "@/lib/scope";
-import { getLeadDetail, listCompanies, listLeadActivities, listNiches } from "@/lib/services";
+import {
+  getLeadDetail,
+  listCampaignDeliveriesForLead,
+  listChatInteractionsForLead,
+  listCompanies,
+  listLeadActivities,
+  listNiches,
+} from "@/lib/services";
 
 export const dynamic = "force-dynamic";
+
+function StatCard({
+  label,
+  value,
+  sub,
+}: {
+  label: string;
+  value: React.ReactNode;
+  sub?: string;
+}) {
+  return (
+    <div className="rounded-xl border border-zinc-800 bg-[#0f1321]/50 p-4">
+      <p className="text-xs text-zinc-500 uppercase tracking-wider">{label}</p>
+      <p className="mt-1 text-xl font-bold text-zinc-100 tabular-nums">{value}</p>
+      {sub && <p className="mt-1 text-[11px] text-zinc-500">{sub}</p>}
+    </div>
+  );
+}
 
 export default async function LeadDetailPage({
   params,
@@ -31,21 +55,17 @@ export default async function LeadDetailPage({
         : null;
   const errorParam = typeof sp.error === "string" ? sp.error : null;
 
-  let detail, activities, companies, niches, fieldDefs, leadDefs;
+  let detail, activities, companies, niches, deliveries, interactions;
   try {
-    [detail, activities, companies, niches] = await Promise.all([
-      getLeadDetail(id),
-      listLeadActivities(id),
-      listCompanies().then((rows) => rows.map(({ company }) => company)),
-      listNiches(),
-    ]);
-    fieldDefs = await listAllEffectiveLeadFields(
-      niches.map((n) => n.id),
-      companies.map((c) => c.id),
-    ).catch(() => []);
-    leadDefs = detail.niche
-      ? await listEffectiveLeadFields(detail.niche.id, detail.lead.companyId).catch(() => [])
-      : [];
+    [detail, activities, companies, niches, deliveries, interactions] =
+      await Promise.all([
+        getLeadDetail(id),
+        listLeadActivities(id),
+        listCompanies().then((rows) => rows.map(({ company }) => company)),
+        listNiches(),
+        listCampaignDeliveriesForLead(id),
+        listChatInteractionsForLead(id),
+      ]);
   } catch (err) {
     const message = err instanceof Error ? err.message : "";
     if (message.includes("nao encontrado")) return notFound();
@@ -56,22 +76,31 @@ export default async function LeadDetailPage({
   const { lead, company, niche } = detail;
   const { role } = await getScope();
   const canEdit = role === "admin" || role === "operator";
-  const defs = leadDefs?.length ? leadDefs : (niche?.customFields ?? []);
-  const defByKey = new Map(defs.map((d) => [d.key, d]));
-  const extraMetaKeys = Object.keys(lead.metadata ?? {}).filter((k) => !defByKey.has(k));
+  const messages = interactions?.messages ?? [];
+  const userInteractions = messages.filter((m) => m.role === "user").length;
+
+  const stageLabel = (key: string) => niche?.stages?.find((s) => s.key === key)?.label ?? key;
+  const currentStageLabel = stageLabel(lead.status);
 
   const fields: { label: string; value: React.ReactNode }[] = [
     { label: "Nome", value: lead.name },
     {
       label: "E-mail",
-      value: lead.email ? <a className="text-blue-300 hover:underline" href={`mailto:${lead.email}`}>{lead.email}</a> : "—",
+      value: lead.email ? (
+        <a className="text-blue-300 hover:underline" href={`mailto:${lead.email}`}>
+          {lead.email}
+        </a>
+      ) : "—",
     },
     {
       label: "Telefone",
-      value: lead.phone ? <a className="text-blue-300 hover:underline" href={`tel:${lead.phone}`}>{lead.phone}</a> : "—",
+      value: lead.phone ? (
+        <a className="text-blue-300 hover:underline" href={`tel:${lead.phone}`}>
+          {lead.phone}
+        </a>
+      ) : "—",
     },
     { label: "CPF", value: maskCpf(lead.cpf) },
-    { label: "Documento", value: lead.document ?? "—" },
     { label: "Origem", value: lead.source },
     { label: "Score", value: String(lead.score) },
     { label: "Responsável", value: lead.assignedTo ?? "—" },
@@ -92,6 +121,7 @@ export default async function LeadDetailPage({
         <div className="rounded-xl border border-red-400/30 bg-red-400/10 px-4 py-3 text-sm text-red-300">{errorParam}</div>
       )}
 
+      {/* Identidade do lead */}
       <div className="card-panel p-5 sm:p-6">
         <div className="flex flex-wrap items-start gap-4">
           <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-blue-600 font-display text-lg font-bold text-white">
@@ -106,10 +136,12 @@ export default async function LeadDetailPage({
               <StatusChip status={lead.status} stages={niche?.stages} />
             </div>
           </div>
-          <span className="rounded-xl bg-zinc-800 px-3 py-1.5 text-sm font-semibold">Score {lead.score}</span>
+          <span className="rounded-xl bg-zinc-800 px-3 py-1.5 text-sm font-semibold">
+            Score {lead.score}
+          </span>
         </div>
 
-        <dl className="mt-6 grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
+        <dl className="mt-6 grid gap-x-4 gap-y-2 sm:grid-cols-3 text-sm">
           {fields.map((f) => (
             <div key={f.label}>
               <dt className="text-xs font-semibold tracking-wide text-zinc-400 uppercase">{f.label}</dt>
@@ -117,149 +149,98 @@ export default async function LeadDetailPage({
             </div>
           ))}
         </dl>
-
-        {(defs.length > 0 || extraMetaKeys.length > 0) && (
-          <div className="mt-6 border-t border-zinc-800 pt-5">
-            <h2 className="flex items-center gap-2 text-sm font-bold text-zinc-100">
-              <Tags className="h-4 w-4 text-blue-300" aria-hidden /> Campos do nicho (metadata)
-            </h2>
-            <dl className="mt-3 grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-              {defs.map((def) => (
-                <div key={def.key}>
-                  <dt className="text-xs font-semibold tracking-wide text-zinc-400 uppercase">{def.label}</dt>
-                  <dd className="mt-0.5 text-sm">{formatMetadataValue(lead.metadata?.[def.key])}</dd>
-                </div>
-              ))}
-              {extraMetaKeys.map((key) => (
-                <div key={key}>
-                  <dt className="font-mono text-xs font-semibold tracking-wide text-zinc-400 uppercase">{key}</dt>
-                  <dd className="mt-0.5 text-sm">{formatMetadataValue(lead.metadata?.[key])}</dd>
-                </div>
-              ))}
-            </dl>
-          </div>
-        )}
-
-        {lead.notes && (
-          <div className="mt-6 border-t border-zinc-800 pt-5">
-            <h2 className="flex items-center gap-2 text-sm font-bold text-zinc-100">
-              <NotebookPen className="h-4 w-4 text-blue-300" aria-hidden /> Observações
-            </h2>
-            <p className="mt-2 text-sm whitespace-pre-wrap text-zinc-200">{lead.notes}</p>
-          </div>
-        )}
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-5">
-        <div className="space-y-5 lg:col-span-3">
-          {canEdit && (
-          <section className="card-panel p-5 sm:p-6">
-            <h2 className="mb-4 flex items-center gap-2 text-base font-bold">
-              <PencilLine className="h-4 w-4 text-blue-300" aria-hidden /> Editar lead
-            </h2>
-            <LeadForm companies={companies} niches={niches} fieldDefs={fieldDefs} initial={lead} />
-          </section>
-          )}
-
-          {canEdit && (
-          <section className="card-panel !border-red-400/30 p-5">
-            <details>
-              <summary className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-red-300">
-                <Trash2 className="h-4 w-4" aria-hidden /> Excluir lead
-              </summary>
-              <form action={deleteLeadAction} className="mt-3 flex flex-wrap items-center gap-3">
-                <input type="hidden" name="lead_id" value={lead.id} />
-                <p className="text-sm text-zinc-300">Excluir permanentemente este lead e seu histórico?</p>
-                <button type="submit" className="btn-danger-native">Excluir definitivamente</button>
-              </form>
-            </details>
-          </section>
-          )}
-        </div>
-
-        <div className="space-y-5 lg:col-span-2">
-          {canEdit && (
-          <section className="card-panel p-5">
-            <h2 className="mb-3 text-sm font-bold">Etapa no funil</h2>
-            <StatusForm leadId={lead.id} currentStatus={lead.status} stages={niche?.stages ?? []} />
-          </section>
-          )}
-
-          {canEdit && (
-          <section className="card-panel p-5">
-            <h2 className="mb-3 flex items-center gap-2 text-sm font-bold">
-              <Tags className="h-4 w-4 text-blue-300" aria-hidden /> Organização
-            </h2>
-            <form action={updateLeadOrgAction} className="space-y-3">
-              <input type="hidden" name="lead_id" value={lead.id} />
-              <div>
-                <label className="field-label" htmlFor="lead-tags">Tags (separadas por vírgula)</label>
-                <input
-                  id="lead-tags"
-                  name="tags"
-                  defaultValue={Array.isArray(lead.metadata?.tags) ? (lead.metadata.tags as unknown[]).join(", ") : ""}
-                  className="field-input"
-                  placeholder="vip, cassino-sp, afiliado-x"
-                />
-              </div>
-              <div>
-                <label className="field-label" htmlFor="lead-followup">Follow-up</label>
-                <input
-                  id="lead-followup"
-                  name="follow_up_at"
-                  type="date"
-                  defaultValue={typeof lead.metadata?.follow_up_at === "string" ? lead.metadata.follow_up_at.slice(0, 10) : ""}
-                  className="field-input"
-                />
-                <p className="mt-1 text-xs text-zinc-500">Aparece no dashboard em “Follow-ups” na data (ou quando atrasar).</p>
-              </div>
-              <button type="submit" className="btn-primary-native">
-                <Save className="h-4 w-4" aria-hidden /> Salvar organização
-              </button>
-            </form>
-          </section>
-          )}
-
-          <section className="card-panel p-5">
-            <h2 className="mb-4 flex items-center gap-2 text-sm font-bold">
-              <History className="h-4 w-4 text-blue-300" aria-hidden /> Histórico / timeline
-            </h2>
-            {activities.length === 0 ? (
-              <p className="text-sm text-zinc-400">Sem atividades registradas.</p>
-            ) : (
-              <ol className="space-y-4">
-                {activities.map((act) => (
-                  <li key={act.id} className="relative pl-5">
-                    <span className="absolute top-1.5 left-0 h-2 w-2 rounded-full bg-blue-500/100" aria-hidden />
-                    <p className="text-sm font-medium text-zinc-50">{act.title}</p>
-                    {act.description && <p className="mt-0.5 text-sm text-zinc-300">{act.description}</p>}
-                    <p className="mt-0.5 text-xs text-zinc-400">
-                      {formatDate(act.createdAt)} · {act.actor} · <span className="font-mono">{act.type}</span>
-                    </p>
-                  </li>
-                ))}
-              </ol>
-            )}
-            {canEdit && (
-              <form action={addLeadNoteAction} className="mt-5 space-y-2 border-t border-zinc-800 pt-4">
-                <input type="hidden" name="lead_id" value={lead.id} />
-                <label className="field-label" htmlFor="lead-note">Adicionar nota</label>
-                <textarea
-                  id="lead-note"
-                  name="note"
-                  required
-                  rows={3}
-                  className="field-input"
-                  placeholder="Ex.: liguei para o player, combinamos bônus de boas-vindas…"
-                />
-                <button type="submit" className="btn-ghost-native">
-                  <StickyNote className="h-4 w-4 text-blue-300" aria-hidden /> Adicionar à timeline
-                </button>
-              </form>
-            )}
-          </section>
-        </div>
+      {/* Resumo da linha de tempo */}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <StatCard label="Comunicacoes enviadas" value={deliveries.length} sub="E-mail, WhatsApp, SMS, Telegram, voz" />
+        <StatCard label="Interacoes do lead" value={userInteractions} sub="Mensagens enviadas pelo contato" />
+        <StatCard label="Estagio atual" value={currentStageLabel} sub={niche?.stages ? "Funil do nicho" : "—"} />
       </div>
+
+      {/* Ciclo de vida (fluxo 3D com Three.js) */}
+      <section className="card-panel p-5 sm:p-6">
+        <div className="flex items-center gap-2 mb-3">
+          <History className="h-4 w-4 text-blue-300" aria-hidden />
+          <h2 className="text-sm font-bold text-zinc-100">Ciclo de vida e comunicacoes</h2>
+        </div>
+        <p className="text-sm text-zinc-400 mb-4">
+          Fluxo cronologico: criacao, mudancas de funil, comunicacoes enviadas e interacoes do lead.
+          Clique em um no para ver o detalhe.
+        </p>
+        <LeadLifecycleFlow
+          activities={activities}
+          deliveries={deliveries}
+          messages={messages}
+          stages={niche?.stages ?? []}
+          currentStatus={lead.status}
+        />
+      </section>
+
+      {/* Historico / timeline */}
+      <section className="card-panel p-5 sm:p-6">
+        <div className="flex items-center gap-2 mb-3">
+          <NotebookPen className="h-4 w-4 text-blue-300" aria-hidden />
+          <h2 className="text-sm font-bold text-zinc-100">Historico / timeline</h2>
+        </div>
+        {activities.length === 0 ? (
+          <p className="text-sm text-zinc-400">Sem atividades registradas.</p>
+        ) : (
+          <ol className="space-y-3">
+            {activities.map((act) => (
+              <li key={act.id} className="flex gap-3">
+                <span className="shrink-0 w-2 h-2 rounded-full bg-blue-500/100 mt-[3px]" aria-hidden />
+                <div>
+                  <p className="text-sm font-medium text-zinc-50">{act.title}</p>
+                  {act.description && <p className="mt-0.5 text-sm text-zinc-300">{act.description}</p>}
+                  <p className="mt-0.5 text-xs text-zinc-400">
+                    {formatDate(act.createdAt)} · {act.actor} · <span className="font-mono">{act.type}</span>
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
+        {canEdit && (
+          <form action={addLeadNoteAction} className="mt-5 space-y-2 border-t border-zinc-800 pt-4">
+            <input type="hidden" name="lead_id" value={lead.id} />
+            <label className="field-label" htmlFor="lead-note">Adicionar nota</label>
+            <textarea
+              id="lead-note"
+              name="note"
+              required
+              rows={3}
+              className="field-input"
+              placeholder="Ex.: liguei para o player, combinamos bonus de boas-vindas…"
+            />
+            <button type="submit" className="btn-ghost-native">
+              <StickyNote className="h-4 w-4 text-blue-300" aria-hidden /> Adicionar à timeline
+            </button>
+          </form>
+        )}
+      </section>
+
+      {/* Edicao (apenas administradores/operadores) */}
+      {canEdit && (
+        <section className="card-panel p-5 sm:p-6">
+          <div className="flex items-center gap-2 mb-3">
+            <PencilLine className="h-4 w-4 text-blue-300" aria-hidden />
+            <h2 className="text-sm font-bold text-zinc-100">Editar lead</h2>
+          </div>
+          <LeadForm
+            companies={companies}
+            niches={niche ? [niche] : []}
+            fieldDefs={[]}
+            initial={lead}
+          />
+          <form action={deleteLeadAction} className="mt-4 flex items-center gap-3 border-t border-zinc-800 pt-3">
+            <input type="hidden" name="lead_id" value={lead.id} />
+            <button type="submit" className="btn-danger-native text-sm">
+              <Trash2 className="h-3.5 w-3.5 mr-1.5" aria-hidden /> Excluir definitivamente
+            </button>
+          </form>
+        </section>
+      )}
     </div>
   );
 }
