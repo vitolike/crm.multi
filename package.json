@@ -17,6 +17,7 @@
     "db:seed-igaming": "node scripts/seed-igaming.mjs",
     "smoke:igaming": "node scripts/smoke-igaming.mjs",
     "auth:seed-admin": "node scripts/seed-admin.mjs",
+    "auth:seed-victor": "node scripts/create-admin-victor.mjs",
     "db:generate": "drizzle-kit generate",
     "audit:purge": "node scripts/purge-audit-logs.mjs",
     "db:studio": "drizzle-kit studio",
