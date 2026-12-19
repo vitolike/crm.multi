@@ -4,6 +4,8 @@ import { processSegmentImportChunk } from "@/lib/igaming/engagement";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Vercel (fluid): chunk de importação de segmento (500 linhas).
+export const maxDuration = 300;
 
 /**
  * POST /api/v1/igaming/segments/imports/:id/dispatch — processa o próximo

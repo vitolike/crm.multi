@@ -12,3 +12,5 @@ export async function GET(request: Request) {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Vercel (fluid): agregações com scans limitados (eventos/mensagens).
+export const maxDuration = 300;

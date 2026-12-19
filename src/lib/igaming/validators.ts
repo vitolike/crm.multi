@@ -146,6 +146,11 @@ export const abDecideSchema = z.object({
 
 export const rfmRunSchema = z.object({
   window_days: z.number().int().min(1).max(365).default(30),
+  // chunking p/ Vercel: cada chamada processa até `limit` jogadores; o cron
+  // repete com next_offset até done=true (bases de milhões não cabem numa
+  // function de 300s).
+  limit: z.number().int().min(1).max(5000).default(500),
+  offset: z.number().int().min(0).default(0),
 });
 
 export const agentInvokeSchema = z.object({

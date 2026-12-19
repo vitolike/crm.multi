@@ -5,6 +5,8 @@ import { z } from "zod";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Vercel (fluid): cron retomável (runs vencidas, expirações, enrolls).
+export const maxDuration = 300;
 
 const schema = z.object({ limit: z.number().int().min(1).max(1000).default(100) }).optional();
 

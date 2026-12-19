@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import {
   igAccumulators, igAutomationRules, igEvents, igJourneyEventLog, igJourneys,
@@ -1085,10 +1085,25 @@ export async function enrollScheduledJourneys(companyId: string, actor: string):
  * Rodar via cron (POST /rfm/run) — recomendado diário.
  */
 export async function runRfmBatch(
-  companyId: string, actor: string, opts: { windowDays?: number } = {},
-): Promise<{ scored: number; by_cluster: Record<string, number>; window_days: number }> {
+  companyId: string, actor: string,
+  opts: { windowDays?: number; limit?: number; offset?: number } = {},
+): Promise<{
+  scored: number; by_cluster: Record<string, number>; window_days: number;
+  offset: number; next_offset: number; total: number; done: boolean;
+}> {
   const windowDays = opts.windowDays ?? 30;
-  const players = await db.select().from(igPlayers).where(eq(igPlayers.companyId, companyId));
+  const limit = opts.limit ?? 500;
+  const offset = opts.offset ?? 0;
+  const [{ total }] = await db
+    .select({ total: sql<number>`count(*)::int` })
+    .from(igPlayers)
+    .where(eq(igPlayers.companyId, companyId));
+  // ordem estável por id: offset/limit paginam sem pular ou repetir jogador
+  const players = await db.select().from(igPlayers)
+    .where(eq(igPlayers.companyId, companyId))
+    .orderBy(asc(igPlayers.id))
+    .limit(limit)
+    .offset(offset);
   const byCluster: Record<string, number> = {};
   let scored = 0;
   for (const p of players) {
@@ -1107,8 +1122,12 @@ export async function runRfmBatch(
     byCluster[rfm.cluster] = (byCluster[rfm.cluster] ?? 0) + 1;
     scored++;
   }
-  await audit(companyId, actor, "rfm.batch", "player", "", { scored, by_cluster: byCluster, window_days: windowDays });
-  return { scored, by_cluster: byCluster, window_days: windowDays };
+  const nextOffset = offset + players.length;
+  const done = players.length < limit || nextOffset >= total;
+  await audit(companyId, actor, "rfm.batch", "player", "", {
+    scored, by_cluster: byCluster, window_days: windowDays, offset, next_offset: nextOffset, total, done,
+  });
+  return { scored, by_cluster: byCluster, window_days: windowDays, offset, next_offset: nextOffset, total, done };
 }
 
 /* --------------------------------------------- importação CSV de segmento */

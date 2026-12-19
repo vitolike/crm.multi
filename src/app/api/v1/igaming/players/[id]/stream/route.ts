@@ -7,6 +7,9 @@ import { getPlayer } from "@/lib/igaming/core";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Vercel (fluid): SSE conta a janela inteira de invocação (teto 300s no
+// Hobby); o EventSource do cliente reconecta sozinho ao cair.
+export const maxDuration = 300;
 
 /**
  * GET /api/v1/igaming/players/:id/stream — SSE de pop-ups/inbox em tempo real

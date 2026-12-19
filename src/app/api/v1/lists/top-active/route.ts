@@ -4,6 +4,9 @@ import { parseTopActiveParams, topActiveLeads } from "@/lib/lists";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Vercel (fluid): top-N varre a base de leads (milhões de linhas); a janela
+// de 300s cobre o scan mesmo com banco remoto.
+export const maxDuration = 300;
 
 /**
  * GET /api/v1/lists/top-active

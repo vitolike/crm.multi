@@ -86,6 +86,41 @@ npm run dev                 # http://localhost:3000
 
 > Geração de chave: `openssl rand -hex 32`
 
+#### Rodando tudo na Vercel (checklist de compatibilidade)
+
+O projeto foi desenhado para os limites das serverless functions da Vercel
+(Fluid compute, padrão desde 2025: **300s por invocação em todos os planos**,
+corpo de request **4,5 MB**, filesystem **somente leitura**):
+
+- **Rotas longas** (`maxDuration = 300` explícito): streams SSE
+  (`/igaming/players/:id/stream`, `/igaming/tournaments/:id/stream`),
+  `/igaming/rfm/run`, `/igaming/dispatch`, dispatches de importação
+  (`/api/imports/:id/dispatch`, `/igaming/segments/imports/:id/dispatch`),
+  `/lists/top-active` e analytics. Se o projeto estiver com Fluid **desligado**
+  (legado: 10s no Hobby), ligue-o no painel da Vercel — senão essas rotas
+  excedem o teto antigo.
+- **SSE**: a conexão cai no teto de duração; o cliente (`EventSource`)
+  reconecta sozinho e o polling de 1s no Postgres emite só novidades.
+- **Jobs em chunks** (nada roda a base inteira numa invocação): import de
+  leads (chunks de ~1,4 MB no envio + processamento de 500 linhas por chamada),
+  import de segmentos (idem) e **RFM** (`/rfm/run` processa `limit` jogadores
+  por chamada e devolve `next_offset`/`done` — o cron repete até terminar).
+- **Cron**: externo (cron-job.org, GitHub Actions…) chamando
+  `POST /igaming/dispatch` e, diariamente, `/igaming/rfm/run` em loop até
+  `done: true`. Com Vercel Cron (planos que permitem frequência alta), aponte
+  para as mesmas rotas com `Authorization: Bearer <CRON_SECRET>` — use uma
+  chave de `CRM_API_KEYS` como `CRON_SECRET`.
+- **Uploads**: corpo limitado a 4,5 MB → wizard de import envia em chunks;
+  imagens do editor de e-mail exigem storage **S3/R2**
+  (`EMAIL_STORAGE_S3_*`), pois o filesystem é somente leitura; upload de
+  segmentos aceita até 4 MB na Vercel.
+- **Banco**: o PostgreSQL precisa aceitar conexões das functions da Vercel
+  (sem allowlist restrita de IP); `prepare: false` já está setado para
+  compatibilidade com poolers.
+- **Push/FCM/APNs, short links, tracking**: rotas stateless; short links e
+  tracking usam `APP_URL`/`SHORT_LINK_BASE_URL` apontando ao domínio da
+  Vercel para as URLs públicas ficarem corretas.
+
 ## API de integração
 
 Autenticação: `Authorization: Bearer <CRM_API_KEY>` ou `X-API-Key: <chave>`. Chaves vêm de `CRM_API_KEYS` e/ou de `crm_multi.api_keys`. Com `INTEGRATION_COMPANY_ID` definido (ou chave de banco restrita), a integração só enxerga aquela empresa.

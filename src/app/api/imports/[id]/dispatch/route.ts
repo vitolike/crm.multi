@@ -6,6 +6,8 @@ import { AppError } from "@/lib/errors";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Vercel (fluid): chunk de importação (500 linhas) com banco remoto.
+export const maxDuration = 300;
 
 const dispatchSchema = z.object({
   limit: z.coerce.number().int().min(1).max(1000).optional().default(500),

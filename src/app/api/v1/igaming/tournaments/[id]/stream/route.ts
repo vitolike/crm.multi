@@ -5,6 +5,9 @@ import { getTournamentRow } from "@/lib/igaming/serializers";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Vercel (fluid): SSE conta a janela inteira de invocação (teto 300s no
+// Hobby); o EventSource do cliente reconecta sozinho ao cair.
+export const maxDuration = 300;
 
 /**
  * GET /api/v1/igaming/tournaments/:id/stream — SSE do leaderboard (polling 1s

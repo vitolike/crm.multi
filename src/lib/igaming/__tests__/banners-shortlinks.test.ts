@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { bannerCreateSchema } from "../validators";
+import { bannerCreateSchema, rfmRunSchema } from "../validators";
 import { selectBanners } from "../banners";
 import { buildShortUrl, makeShortCode, shortLinkBase, shortenSmsUrls } from "../short-links";
 
@@ -67,6 +67,20 @@ describe("banners dinâmicos (spec 2.5) — seleção pura", () => {
       { ...base, priority: 9, createdAt: new Date("2026-02-01T00:00:00Z") },
     ];
     expect(selectBanners(rows, now).map((b) => b.priority)).toEqual([9, 2, 2]);
+  });
+});
+
+describe("rfmRunSchema — chunking p/ Vercel", () => {
+  it("defaults: janela 30d, chunk de 500 jogadores a partir do offset 0", () => {
+    const parsed = rfmRunSchema.parse({});
+    expect(parsed).toMatchObject({ window_days: 30, limit: 500, offset: 0 });
+  });
+
+  it("limit/offset validados", () => {
+    expect(() => rfmRunSchema.parse({ limit: 0 })).toThrow();
+    expect(() => rfmRunSchema.parse({ limit: 5001 })).toThrow();
+    expect(() => rfmRunSchema.parse({ offset: -1 })).toThrow();
+    expect(rfmRunSchema.parse({ limit: 2000, offset: 1500 })).toMatchObject({ limit: 2000, offset: 1500 });
   });
 });
 
