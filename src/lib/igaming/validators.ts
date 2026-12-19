@@ -233,6 +233,23 @@ export const sendMessageSchema = z.object({
   meta: record.default({}),
 });
 
+export const bannerCreateSchema = z.object({
+  name: z.string().min(2).max(120),
+  slot: z.string().min(1).max(40).default("home"),
+  segment_id: uuidOpt,
+  title: z.string().max(200).default(""),
+  subtitle: z.string().max(300).default(""),
+  image_url: z.string().max(500).default(""),
+  link_url: z.string().max(500).default(""),
+  background_color: z.string().max(20).default(""),
+  priority: z.number().int().default(0),
+  starts_at: z.string().datetime().optional().nullable(),
+  ends_at: z.string().datetime().optional().nullable(),
+  is_active: z.boolean().default(true),
+});
+
+export const bannerPatchSchema = bannerCreateSchema.partial();
+
 export const missionCreateSchema = z.object({
   name: z.string().min(1).max(200),
   kind: z.enum(["daily", "weekly", "seasonal", "lifetime"]).default("daily"),

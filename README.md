@@ -448,7 +448,8 @@ A especificação **"Plataforma de Automação de CRM & Gamificação (iGaming)"
 | 3. Rules & Journey Engine | Já existia (0011) + **novos**: `wait_for_event` com **timeout** (ramo `next_timeout` — ex. "aguarde depósito 24h; se não vier, lembrete por SMS"), **cool-down** de reentrada (`settings.journey_cooldown_hours`), frequency cap **por canal** (`attributes.frequency_caps`) | ✅ |
 | 4. Segmentation Engine | Segmentos dinâmicos/DSL já existiam + **novos**: **RFM** (`POST /rfm/run` — scores 1–5 R/F/M + clusters champions/loyal/potential/at_risk/hibernating/new em `ig_players.rfm_score/rfm_cluster`, visíveis em segmentos/regras), **importação CSV** (job assíncrono `POST /segments/import` → `imports/:id/dispatch`, atributos extras por usuário, expiração opcional) e segmentação comportamental via agregados do contexto (`bets_7d`, `deposit_count_total`… já cobrem "jogou X ≥5× em 30d" com acumuladores) | ✅ |
 | 5. Gamification & Bonus | Já existia (missões, níveis/XP, torneios, loja, minijogos F2P, bonus engine com orçamento) — ações nativas de jornada (`grant_points`, `grant_bonus`) sem integração externa | ✅ (0011) |
-| 6. Multichannel Dispatchers | E-mail com **pixel de abertura + link wrapping** (`GET /track/:id/open|click`, `meta.track_opens=false` desliga); **push real FCM/APNs** (`src/lib/igaming/push.ts`, JWT RS256/ES256 sem SDK — sem credencial = simulado); **pop-up/inbox em tempo real** via **SSE** (`GET /players/:id/stream`); **Caixa de Entrada integrada** (`ig_inbox_messages`: listar/lê/badge/excluir, `GET /players/:id/inbox`) | ✅ (SMS/WhatsApp/Telegram já reais; push depende de credenciais) |
+| 5. Banners dinâmicos (plugável) | **`/igaming/banners`** CRUD + **`GET /igaming/banners/for-player?player_id=&slot=`** — servidos conforme **segmento** (avaliação na hora), slot, janela de veiculação (`starts_at/ends_at`) e prioridade (`ig_banners`, 0019) | ✅ (0019) |
+| 6. Multichannel Dispatchers | E-mail com **pixel de abertura + link wrapping** (`GET /track/:id/open|click`, `meta.track_opens=false` desliga); **SMS com short links rastreáveis** (`meta` → URLs viram `GET /s/:code`, cliques contam + interação CLICKED; base via `SHORT_LINK_BASE_URL`/`APP_URL`); **push real FCM/APNs** (`src/lib/igaming/push.ts`, JWT RS256/ES256 sem SDK — sem credencial = simulado); **pop-up com posição/timer/imagem configuráveis** (`meta.popup_position`, `meta.popup_timer_seconds`, `meta.image_url` — emitidos no SSE e na inbox); **pop-up/inbox em tempo real** via **SSE** (`GET /players/:id/stream`); **Caixa de Entrada integrada** (`ig_inbox_messages`: listar/lê/badge/excluir, `GET /players/:id/inbox`) | ✅ (0017+0019; SMS/WhatsApp/Telegram já reais com fallback de provedor; push depende de credenciais) |
 | 7. Analytics & Attribution | `ig_message_events` (opened/clicked/read/dismissed/**converted**): funil por mensagem, **atribuição de conversão** (depósito em até 24h após envio → `attributed_revenue_30d` em `/analytics/campaigns`), métricas **A/B por variante** (`GET /journeys/:id/ab-results` — open rate/CTR/conversão/uplift vs. holdout com teste z; `POST /journeys/:id/ab-decide` aplica a vencedora automaticamente via split determinístico) | ✅ |
 | 2.1 Perfil Unificado | `ig_players` (+`leads`): estáticos, agregados, tags, consents, **`self_excluded`**, **RFM**, `anonymized_at`; contexto enriquecido (`rfm_score`, `rfm_cluster`, `self_excluded` disponíveis em condições) | ✅ |
 | 2.6 IA / A/B / Agentes | Churn/LTV já existiam (scores viram atributos); **camada de agentes**: `GET /igaming/agent/tools` (manifesto estilo MCP) + `POST /igaming/agent/invoke` (`campaign_metrics`, `player_summary`, `draft_template`, `suggest_segments`) — determinístico; o `mcp-server` do workspace pode expô-las como tools MCP | ✅ |
@@ -460,14 +461,15 @@ A especificação **"Plataforma de Automação de CRM & Gamificação (iGaming)"
 | 5.5 Multi-tenancy | `company_id` em tudo (tenant = `companies.id`) | ✅ (0011) |
 
 **Novas tabelas (0017):** `ig_inbox_messages`, `ig_message_events`, `ig_segment_imports` + colunas `self_excluded/rfm_score/rfm_cluster/anonymized_at` em `ig_players`.
+**Complementos (0019):** `ig_short_links` (short links SMS rastreáveis), `ig_banners` (banners dinâmicos) + colunas `position/timer_seconds/image_url` em `ig_inbox_messages` (config de pop-up).
 
 **Latência (spec: <2s p95 ingestão→pop-up):** o despacho síncrono do ingest dispara mensagem popup/inbox no mesmo request (sem fila intermediária) e o SSE entrega em ~1s; o p95 medido depende do ambiente (sem infra de carga dedicada — não alegado).
 
 ```bash
-npm run db:migrate                        # aplica 0017
+npm run db:migrate                        # aplica 0017–0019
 npm run db:seed-igaming                   # demo (inclui jogadores p/ RFM/inbox)
 IG_SMOKE_BASE=http://localhost:3107 npm run smoke:igaming   # 30 blocos de checks (spec v2 incluídos)
-npm test                                  # + 19 testes de domínio (RFM, timeout, blueprints, A/B, CSV, tracking)
+npm test                                  # + testes de domínio (RFM, timeout, blueprints, A/B, CSV, tracking, banners, short links)
 ```
 
 ## Listas — Top de movimentação dos leads

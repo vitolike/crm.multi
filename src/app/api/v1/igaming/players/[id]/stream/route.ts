@@ -40,6 +40,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
               controller.enqueue(encoder.encode(`data: ${JSON.stringify({
                 id: row.id, channel: row.channel, title: row.title, body_html: row.body,
                 cta_url: row.ctaUrl || null, cta_label: row.ctaLabel || null,
+                // spec 2.4.4: posicionamento, temporizador e imagem do pop-up
+                position: row.position, timer_seconds: row.timerSeconds, image_url: row.imageUrl || null,
                 created_at: row.createdAt,
               })}\n\n`));
             }

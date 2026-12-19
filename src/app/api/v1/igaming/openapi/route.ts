@@ -43,6 +43,10 @@ const paths = [
   "/igaming/journey-blueprints", "/igaming/journeys/from-blueprint",
   "/igaming/journeys/{id}/ab-results", "/igaming/journeys/{id}/ab-decide",
   "/igaming/agent/tools", "/igaming/agent/invoke",
+  // spec v2 complementos (migration 0019): short links SMS, config de pop-up
+  // (posição/timer/imagem em inbox+stream) e banners dinâmicos por segmento
+  "/igaming/banners", "/igaming/banners/{id}", "/igaming/banners/for-player",
+  "/s/{code}",
 ];
 
 /** GET /api/v1/igaming/openapi — OpenAPI 3.1 (resumo; schemas em src/lib/igaming/validators.ts). */

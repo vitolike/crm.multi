@@ -2159,6 +2159,10 @@ export const igInboxMessages = crmSchema.table(
     isDismissed: boolean("is_dismissed").notNull().default(false),
     dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
+    // spec 2.4.4 (migration 0019): config de pop-up
+    position: text("position").notNull().default("bottom-right"),
+    timerSeconds: integer("timer_seconds"),
+    imageUrl: text("image_url").notNull().default(""),
     meta: jsonb("meta").$type<Json>().notNull().default(sql`'{}'::jsonb`),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -2167,6 +2171,55 @@ export const igInboxMessages = crmSchema.table(
     index("idx_ig_inbox_company_created").on(t.companyId, desc(t.createdAt)),
   ],
 );
+
+/** Short links rastreáveis de SMS (spec 2.4.2, migration 0019). */
+export const igShortLinks = crmSchema.table(
+  "ig_short_links",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    messageId: uuid("message_id").notNull().references(() => igMessages.id, { onDelete: "cascade" }),
+    playerId: uuid("player_id").notNull().references(() => igPlayers.id, { onDelete: "cascade" }),
+    shortCode: text("short_code").notNull(),
+    targetUrl: text("target_url").notNull(),
+    clicks: integer("clicks").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_ig_short_links_code").on(t.shortCode),
+    index("idx_ig_short_links_message").on(t.messageId),
+  ],
+);
+
+/** Banners dinâmicos por segmento/slot (spec 2.5, migration 0019). */
+export const igBanners = crmSchema.table(
+  "ig_banners",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    slot: text("slot").notNull().default("home"),
+    segmentId: uuid("segment_id").references(() => igSegments.id, { onDelete: "set null" }),
+    title: text("title").notNull().default(""),
+    subtitle: text("subtitle").notNull().default(""),
+    imageUrl: text("image_url").notNull().default(""),
+    linkUrl: text("link_url").notNull().default(""),
+    backgroundColor: text("background_color").notNull().default(""),
+    priority: integer("priority").notNull().default(0),
+    startsAt: timestamp("starts_at", { withTimezone: true }),
+    endsAt: timestamp("ends_at", { withTimezone: true }),
+    isActive: boolean("is_active").notNull().default(true),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_ig_banners_company_slot").on(t.companyId, t.slot, t.isActive),
+  ],
+);
+
+export type IgBannerRow = typeof igBanners.$inferSelect;
+export type IgShortLinkRow = typeof igShortLinks.$inferSelect;
 
 export const igMessageEvents = crmSchema.table(
   "ig_message_events",

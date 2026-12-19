@@ -14,6 +14,7 @@ import {
 } from "./domain";
 import { trackEmailBody } from "./automation";
 import { pushTokenFingerprint, sendPushNotification } from "./push";
+import { shortenSmsUrls } from "./short-links";
 
 /* Executor Drizzle (db ou transação) — permite compor operações atômicas. */
 export type Exec = typeof db;
@@ -761,9 +762,14 @@ export async function sendPlayerMessage(
       });
       result = { ok: pr.ok, simulated: pr.simulated, provider: pr.provider, providerMessageId: pr.providerMessageId, error: pr.error };
     } else if (["sms", "whatsapp", "telegram"].includes(channel)) {
+      let smsBody = rendered.body;
+      if (channel === "sms") {
+        // spec 2.4.2: short links rastreáveis — cada URL vira /api/v1/s/<code>
+        smsBody = (await shortenSmsUrls(companyId, messageId, player.id, smsBody)).body;
+      }
       result = await sendCampaignMessage({
         channel: channel as "sms" | "whatsapp" | "telegram",
-        recipient, subject: rendered.subject || null, body: rendered.body,
+        recipient, subject: rendered.subject || null, body: smsBody,
       });
     } else {
       result = { ok: true, simulated: true, provider: `simulado:${channel}`, providerMessageId: null, error: null };
@@ -778,6 +784,7 @@ export async function sendPlayerMessage(
     //    persistente do jogador (listagem, leitura, badge, SSE).
     if (result.ok && ONSITE_CHANNELS.has(channel)) {
       const expiryHours = meta.expires_in_hours != null ? num(meta.expires_in_hours) : 0;
+      const timerRaw = meta.popup_timer_seconds != null ? Number(meta.popup_timer_seconds) : NaN;
       await db.insert(igInboxMessages).values({
         companyId, playerId: player.id, messageId: row.id,
         channel: channel === "popup" ? "popup" : "inbox",
@@ -785,6 +792,10 @@ export async function sendPlayerMessage(
         body: sendBody,
         ctaUrl: meta.cta_url != null ? String(meta.cta_url) : "",
         ctaLabel: meta.cta_label != null ? String(meta.cta_label) : "",
+        // spec 2.4.4: posicionamento, temporizador e imagem do pop-up
+        position: meta.popup_position != null ? String(meta.popup_position).slice(0, 30) : "bottom-right",
+        timerSeconds: Number.isFinite(timerRaw) && timerRaw > 0 ? Math.trunc(timerRaw) : undefined,
+        imageUrl: meta.image_url != null ? String(meta.image_url).slice(0, 500) : "",
         expiresAt: expiryHours > 0 ? new Date(Date.now() + expiryHours * 3600000) : undefined,
         meta: { channel, journey_run_id: input.journeyRunId ?? null, ...(meta.inbox_meta as Ctx ?? {}) },
       });

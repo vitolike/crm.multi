@@ -8,6 +8,7 @@ export const dynamic = "force-dynamic";
 const inboxToApi = (r: Awaited<ReturnType<typeof listPlayerInbox>>[number]) => ({
   id: r.id, message_id: r.messageId, channel: r.channel, title: r.title,
   body_html: r.body, cta_url: r.ctaUrl || null, cta_label: r.ctaLabel || null,
+  position: r.position, timer_seconds: r.timerSeconds, image_url: r.imageUrl || null,
   is_read: r.isRead, read_at: r.readAt, expires_at: r.expiresAt,
   meta: r.meta, created_at: r.createdAt,
 });
